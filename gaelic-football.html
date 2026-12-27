@@ -33,7 +33,7 @@ html, body { height: 100%; margin: 0; overflow: hidden; background: #0c1310; col
 .sb-score small { font-size: 13px; font-weight: 500; color: var(--ink-dim); margin-left: 5px; }
 
 /* 操作パネル */
-#panel { position: absolute; top: max(14px, env(safe-area-inset-top)); right: max(14px, env(safe-area-inset-right)); width: 292px; max-height: calc(100% - 28px); overflow-y: auto; scrollbar-width: thin; background: var(--glass); border: 1px solid var(--edge); border-radius: 6px; backdrop-filter: blur(14px) saturate(1.2); -webkit-backdrop-filter: blur(14px) saturate(1.2); }
+#panel { position: absolute; top: max(14px, env(safe-area-inset-top)); right: max(14px, env(safe-area-inset-right)); width: 292px; max-height: calc(100% - 14px - max(14px, env(safe-area-inset-top))); overflow-y: auto; scrollbar-width: thin; background: var(--glass); border: 1px solid var(--edge); border-radius: 6px; backdrop-filter: blur(14px) saturate(1.2); -webkit-backdrop-filter: blur(14px) saturate(1.2); }
 #panelToggle { display: flex; justify-content: space-between; align-items: center; width: 100%; padding: 11px 14px; background: none; border: 0; color: var(--ink); font: 600 13px var(--face); cursor: pointer; text-align: left; }
 #panelToggle::after { content: ""; width: 8px; height: 8px; border-right: 2px solid var(--ink-dim); border-bottom: 2px solid var(--ink-dim); transform: rotate(-135deg) translate(-2px, -2px); transition: transform .2s; }
 #panel.closed #panelToggle::after { transform: rotate(45deg) translate(-2px, -2px); }
@@ -59,7 +59,7 @@ input[type="range"] { width: 100%; height: 22px; margin: 0; accent-color: var(--
 .pair { display: grid; grid-template-columns: 1fr 1fr; gap: 5px; }
 
 /* 風向き */
-#windBox { position: absolute; left: max(14px, env(safe-area-inset-left)); top: 74px; display: flex; align-items: center; gap: 10px; padding: 7px 13px 7px 8px; background: var(--glass); border: 1px solid var(--edge); border-radius: 4px; pointer-events: none; backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); }
+#windBox { position: absolute; left: max(14px, env(safe-area-inset-left)); top: calc(max(14px, env(safe-area-inset-top)) + 60px); display: flex; align-items: center; gap: 10px; padding: 7px 13px 7px 8px; background: var(--glass); border: 1px solid var(--edge); border-radius: 4px; pointer-events: none; backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); }
 #windBox svg { width: 46px; height: 46px; display: block; }
 #windBox b { display: block; font: 700 19px/1.1 var(--face-num); font-variant-numeric: tabular-nums; }
 #windBox span { font-size: 11px; color: var(--ink-dim); }
