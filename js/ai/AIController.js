@@ -282,7 +282,7 @@ class AIController {
   toSpot(p, sp) { if (sp.ready) { p.intent = { x: 0, y: 0, dash: false }; return; } const g = this.e.match.aimAngle(sp); this.steer(p, { x: sp.x - Math.cos(g) * 0.95, y: sp.y - Math.sin(g) * 0.95 }, 1.3, 0.2); }
   /** 反則の直後、待たずにソロ＆ゴーで始めるか */
   quickFree(sp) {
-    const m = this.e.match, S = this.skill(sp.team), d = this.e.dir[sp.team]; if (!m.rules.on.soloAndGo || !this.enabled || sp.placed || sp.t < 0.36) return false;
+    const m = this.e.match, S = this.skill(sp.team), d = this.e.dir[sp.team]; if (!m.canGo || !this.enabled || sp.placed || sp.t < 0.36) return false;
     if (sp.quick === undefined) sp.quick = Math.random() < S.solo && !(RuleEngine.goalDist(sp.x, sp.y, d) < 48 && this.makeChance(sp.x, sp.y, d, S.shotErr * 0.8) > 0.5); return sp.quick && m.soloAndGo(sp.taker);
   }
   /** 自分の番を待つべきか: キックアウトで、味方がまだアークの中に残っている */
@@ -292,7 +292,7 @@ class AIController {
     if (sp.type === 'KICKOUT') { this.keeper.kickout(p, S); return; }
     if (sp.type === 'PENALTY') { this.shootLow(p, S, d, sp.x, sp.y, z, Math.random() < 0.5 ? 1 : -1); return; }
     if (G < 56 && (sp.type === 'FORTY_FIVE' || m.lastKick || this.makeChance(sp.x, sp.y, d, err) > (sp.type === 'SIDELINE' ? 0.5 : 0.3))) { this.shootHigh(p, err, S.powerErr, d, sp.x, sp.y, z); return; }
-    if (sp.type === 'FREE_KICK' && this.enabled && m.rules.on.soloAndGo && Math.random() < S.solo && m.soloAndGo(p)) return;
+    if (sp.type === 'FREE_KICK' && this.enabled && m.canGo && Math.random() < S.solo && m.soloAndGo(p)) return;
     const best = this.bestPass(p, S, this.tactic(sp.team), d, this.foes(p), 46), mate = best && best.p || AIController.nearest(this.mates(p).filter(q => !q.isKeeper), sp.x + d * 25, sp.y * 0.6, p).p;
     if (mate) this.kickPass(p, mate, S, sp.x, sp.y, z); else this.shootHigh(p, err, S.powerErr, d, sp.x, sp.y, z);
   }

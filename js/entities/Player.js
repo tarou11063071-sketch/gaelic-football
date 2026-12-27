@@ -11,7 +11,7 @@ class Player {
     this.radius = CONFIG.player.radius; this.onEvent = null;
     this.judgeTackle = null;                               // (自分, 相手) => 'win' | 'miss' | 'foul'。無ければ必ず成功 (練習モード)
     this.home = { x: o.x, y: o.y };                        // 右へ攻める場合の基準位置
-    this.isKeeper = o.role === 'GK'; this.cards = 0; this.fouls = 0; this.out = null;   // out = 退場中なら { type, t }
+    this.isKeeper = o.role === 'GK'; this.cards = 0; this.cardColor = 'yellow'; this.fouls = 0; this.out = null;   // out = 退場中なら { type, t }
     this.reset(o.x, o.y, o.facingAngle || 0);
   }
 

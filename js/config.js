@@ -91,13 +91,14 @@ const CONFIG = {
         keeperPass: true,                  // GK への戻しの制限
         numbers: true,                     // 4v3: 自陣に 4 人、敵陣に 3 人を残す
         countdown: true,                   // 残り時間を表示する
-        hooter: 'dead'                     // 'dead' = 時間切れのあとボールが止まった瞬間に終了 / 'now' = 時間切れで即終了 (与えられたフリーキックとペナルティだけ行う)
+        advance: 50,                       // 再開の妨害で、フリーキックの位置を前進させる距離 (m)。0 なら前進なし
+        hooter: 'now'                      // 'now' = 時間切れのホーンで即終了 (ゴールへ飛んでいるボールと、与えられたキックだけは最後まで) / 'dead' = ボールが止まった瞬間に終了
       },
-      classic: { twoPointer: false, soloAndGo: false, longKickout: false, keeperPass: false, numbers: false, countdown: false, hooter: 'dead' }
+      classic: { twoPointer: false, soloAndGo: false, longKickout: false, keeperPass: false, numbers: false, countdown: false, advance: 0, hooter: 'dead' }
     },
     minBack: { 7: 3, 11: 4, 15: 4 }, minFront: { 7: 2, 11: 3, 15: 3 },   // 残す人数 (GK を含む自陣 / 敵陣)。7 人制は全員が固定されるので 1 人ずつ減らす
     numbersGrace: 2,                       // 人数違反を見逃す秒数
-    markWindow: 2, markLine: 45, markCatch: 20,                         // マークを宣言できる秒数、キックアウトの捕球線、敵陣での捕球範囲
+    markWindow: 2, markLine: 45, markCatch: 20,                         // マークを宣言できる秒数、キックアウトの捕球線 (2026年は 40m アーク)、敵陣での捕球範囲
     freeDistance: 13, freeMin: 13,         // 相手が離れる距離、ゴールラインに近すぎるフリーキックを下げる位置
     protect: { dist: 4, time: 2 },         // ソロ＆ゴーとマークの直後にタックルされない範囲
     tackle: { behind: 0.62, foulBehind: 0.60, foulFront: 0.13, cynicalSpeed: 7.2, black: 0.30, yellow: 0.16, persistent: 3 },

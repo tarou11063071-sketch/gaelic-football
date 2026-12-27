@@ -15,9 +15,11 @@ const MATCH_FOULS = {
 };
 
 class RuleEngine {
-  constructor() { this.preset = CONFIG.rules.preset; this.size = CONFIG.match.size; this.reset(); }
+  constructor() { this.preset = CONFIG.rules.preset; this.hooterMode = null; this.size = CONFIG.match.size; this.reset(); }
   /** 今のプリセットで有効な規則 */
   get on() { return CONFIG.rules.presets[this.preset]; }
+  /** 時間切れの終わり方。hooterMode が空ならプリセットの値 */
+  get hooter() { return this.hooterMode || this.on.hooter; }
   /** プレーが止まるたびに呼ぶ */
   reset() { this.lastTouch = null; this.flight = null; this.early = new Set(); this.ballInSquare = false; this.numbersT = { home: 0, away: 0 }; }
 
@@ -80,6 +82,7 @@ class RuleEngine {
     const f = this.flight, last = this.lastTouch ? this.lastTouch.team : 'home', attack = dir.home === c.side ? 'home' : 'away', defend = otherTeam(attack);
     if (c.line === 'side') return { type: 'sideline', team: otherTeam(last), side: c.side, x: c.x, y: c.y, points: 0 };
     if (c.between && !carrier && !(f && f.kickout && f.team === attack && !f.opp && !f.own)) {
+      if (c.under && f && f.kind === 'handpass' && f.team === attack && !f.opp) return { type: 'wide', team: defend, side: c.side, x: c.x, y: c.y, points: 0, handpass: true };   // ハンドパスはゴールにならない
       if (c.under) return { type: 'goal', team: attack, side: c.side, x: c.x, y: c.y, points: 3 };
       const two = this.on.twoPointer && f && f.kind === 'kick' && f.team === attack && f.two && !f.own && !f.bounced && f.setPiece !== 'FORTY_FIVE' && f.setPiece !== 'SIDELINE';
       return { type: two ? 'twoPoint' : 'point', team: attack, side: c.side, x: c.x, y: c.y, points: two ? 2 : 1 };
@@ -97,7 +100,7 @@ class RuleEngine {
     if (f.kickout && f.team === p.team && !f.cleared && !f.opp) return { foul: 'shortKickout' };
     if (this.on.keeperPass && p.isKeeper && f.team === p.team && !f.opp && f.kind !== 'loose' && !(f.inOwnRect && RuleEngine.inRect(p.x, p.y, -d, P.largeRect)) && p.x * d < 0) return { foul: 'keeperPass' };
     if (f.kind !== 'kick' || f.bounced || f.own || f.opp || b.onGround) return null;                       // マークは、蹴られてから誰にも触れず、弾んでもいないボールだけ
-    if (f.kickout) return RuleEngine.goalDist(b.x, b.y, -dir[f.team]) >= R.markLine ? { mark: 'kickout' } : null;
+    if (f.kickout) return RuleEngine.goalDist(b.x, b.y, -dir[f.team]) >= (this.on.longKickout ? P.arcRadius : R.markLine) ? { mark: 'kickout' } : null;
     if (f.team === p.team && !f.setPiece && f.outside45 && p.x * d >= P.hx - R.markCatch) return { mark: 'forward' };
     return null;
   }
@@ -121,7 +124,7 @@ class RuleEngine {
   /* ----- タックル ----- */
   /** 後ろからの接触ほど反則になりやすい。win = 反則でないときにボールを奪える確率 */
   judgeTackle(t, v, win, discipline, rnd = Math.random) {
-    if (v.protect) return { result: 'foul', foul: 'delay', card: 'black' };                 // 再開直後の妨害 (遅延行為)
+    if (v.protect) return { result: 'foul', foul: 'delay', card: this.on.advance ? null : 'black' };   // 再開直後の妨害。2026年は 50m 前進、クラシックはブラックカード
     const T = CONFIG.rules.tackle, dx = v.x - t.x, dy = v.y - t.y, d = Math.hypot(dx, dy) || 1, behind = (dx * Math.cos(v.facingAngle) + dy * Math.sin(v.facingAngle)) / d > T.behind;
     if (rnd() < (behind ? T.foulBehind : T.foulFront) * (1.35 - discipline * 0.6)) {
       const r = rnd(), fast = behind && v.speed > T.cynicalSpeed; t.fouls++;

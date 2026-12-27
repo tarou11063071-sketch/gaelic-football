@@ -51,7 +51,7 @@ class BroadcastUI {
   }
   /** 警告を受けた選手と、退場中の選手の残り時間 */
   cards(team) {
-    const list = [...this.e[team].filter(p => p.cards > 0).map(p => ['yellow', p.number, '']), ...this.e.bench.filter(p => p.team === team && p.out).map(p => [p.out.type, p.number, p.out.type === 'black' ? Math.ceil(p.out.t) + '秒' : ''])], key = JSON.stringify(list);
+    const list = [...this.e[team].filter(p => p.cards > 0).map(p => [p.cardColor, p.number, '']), ...this.e.bench.filter(p => p.team === team && p.out).map(p => [p.out.type, p.number, p.out.type === 'black' ? Math.ceil(p.out.t) + '秒' : ''])], key = JSON.stringify(list);
     if (this.cache['c' + team] === key) return; this.cache['c' + team] = key; const N = { yellow: 'イエローカード', black: 'シンビン', red: 'レッドカード' };
     this.el[team].cards.innerHTML = list.map(([type, n, sec]) => `<span class="${type}" title="${N[type]} ${n}番"><i>${n}</i>${sec}</span>`).join('');
   }
