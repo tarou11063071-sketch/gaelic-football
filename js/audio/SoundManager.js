@@ -53,6 +53,21 @@ class SoundManager {
   playTackle() { if (!this.ready) return; this.tone('sine', 80, 52, 0.20, 1.5); this.noise('lowpass', 420, 0.7, 0.15, 1.7); }
   /** ポストとクロスバー: 金属の倍音 */
   playPostHit(level = 1) { if (!this.ready) return; this.tone('sine', 620, 620, 0.45, 0.55 * level); this.tone('sine', 930, 930, 0.45, 0.34 * level); this.noise('highpass', 2500, 0.7, 0.02, 0.25 * level); }
+  /** タイムアップのホーン (フーター): 少しずらした低い倍音の重なり */
+  playHorn() {
+    if (!this.ready) return; const c = this.ctx, t = c.currentTime, dur = 1.7, g = c.createGain(), f = c.createBiquadFilter(); f.type = 'lowpass'; f.frequency.value = 1500; f.Q.value = 0.8;
+    g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(0.34, t + 0.05); g.gain.setValueAtTime(0.34, t + dur - 0.22); g.gain.exponentialRampToValueAtTime(0.0001, t + dur); f.connect(g); g.connect(this.master);
+    for (const [hz, k] of [[233, 0.40], [235.5, 0.32], [294, 0.26], [466, 0.14]]) { const o = c.createOscillator(), a = c.createGain(); o.type = 'sawtooth'; o.frequency.value = hz; a.gain.value = k; o.connect(a); a.connect(f); o.start(t); o.stop(t + dur + 0.02); }
+  }
+  /** 観客の歓声: 帯域を絞ったノイズを、ゆっくりしたうねりで揺らす。level = 0..1 */
+  playCheer(level = 0.6) {
+    if (!this.ready) return; const c = this.ctx, t = c.currentTime, dur = 2.2 + level * 1.4, out = c.createGain(); out.connect(this.master);
+    out.gain.setValueAtTime(0.0001, t); out.gain.exponentialRampToValueAtTime(0.16 + 0.30 * level, t + 0.28); out.gain.setTargetAtTime(0.0001, t + dur * 0.45, dur * 0.17);
+    for (const [hz, q, k, rate, depth] of [[620, 0.8, 1.0, 1.7, 180], [1250, 1.1, 0.62, 2.6, 320], [2300, 1.4, 0.24, 3.4, 500]]) {
+      const s = c.createBufferSource(), f = c.createBiquadFilter(), g = c.createGain(), l = c.createOscillator(), d = c.createGain(); s.buffer = this.noiseBuffer; s.loop = true; f.type = 'bandpass'; f.frequency.setValueAtTime(hz * 0.8, t); f.frequency.linearRampToValueAtTime(hz * (1.05 + 0.2 * level), t + 0.5); f.Q.value = q; g.gain.value = k;
+      l.frequency.value = rate; d.gain.value = depth; l.connect(d); d.connect(f.frequency); s.connect(f); f.connect(g); g.connect(out); s.start(t, Math.random() * 0.5); s.stop(t + dur + 0.4); l.start(t); l.stop(t + dur + 0.4);
+    }
+  }
   /** ホイッスル。type = 'short' (反則) | 'long' */
   playWhistle(type = 'short') {
     if (!this.ready) return;

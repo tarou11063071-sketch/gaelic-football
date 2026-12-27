@@ -21,16 +21,18 @@ const HAIRLINES = { short: [0.50, -0.42], crop: [0.60, -0.22], long: [0.50, -1.1
 const HUD = { cyan: '95,227,239', white: '255,255,255', amber: '255,150,40', red: '255,58,40' };
 
 class PlayerRenderer {
-  constructor() { this.looks = new Map(); this.views = new WeakMap(); this.face = makeCanvas(128, 128); this.faceCtx = this.face.getContext('2d'); }
+  constructor() { this.looks = new WeakMap(); this.views = new WeakMap(); this.face = makeCanvas(128, 128); this.faceCtx = this.face.getContext('2d'); }
 
   /** ユニフォームと、選手ごとに決まる肌・髪・靴 */
   look(p) {
-    let l = this.looks.get(p.id); if (l) return l;
-    const team = CONFIG.teams[p.team], kit = p.role === 'GK' ? team.gkKit : team.kit, i = team.players.findIndex(o => o.number === p.number), [skin, hair, style, boots, glove] = LOOKS[p.team][i % LOOKS[p.team].length];
+    let l = this.looks.get(p); if (l) return l;
+    const team = p.team === 'ref' ? CONFIG.referee : CONFIG.teams[p.team], kit = p.role === 'GK' ? team.gkKit : team.kit, [skin, hair, style, boots, glove] = PlayerRenderer.features(p);
     l = { pattern: kit.pattern, skin: hexLinear(skin), hair: hexLinear(hair), style, boots: hexLinear(boots), hand: hexLinear(glove || skin) };
     for (const k of ['main', 'sub', 'shorts', 'socks', 'trim']) l[k] = hexLinear(kit[k]);
-    this.looks.set(p.id, l); return l;
+    this.looks.set(p, l); return l;
   }
+  /** 6 人目からは、5 人分の部品を組み合わせて変化をつける */
+  static features(p) { const T = LOOKS[p.team] || LOOKS.home, n = T.length, i = p.lookIndex, at = (k, c) => T[k % n][c]; return i < n ? T[i] : [at(i * 2 + 1, 0), at(i * 3 + (i / n | 0), 1), at(i + (i / n | 0) * 2, 2), at(i * 4 + 1, 3), at(i + (i / n | 0), 4)]; }
 
   /** 2 本の骨でつなぐ関節 (肘・膝) の位置。pole = 曲がる方向 */
   static joint(a, t, l1, l2, pole) {
@@ -44,7 +46,7 @@ class PlayerRenderer {
   target(p, time) {
     const a = p.action, type = a && a.type, u = a ? clamp(a.t / a.dur, 0, 1) : 0, sp = p.speed, q = clamp(sp / CONFIG.player.dash, 0, 1), run = smooth(0.25, 2.6, sp), ph = p.runPhase;
     const along = sp > 0.3 ? (p.vx * Math.cos(p.facingAngle) + p.vy * Math.sin(p.facingAngle)) / sp : 1, breath = Math.sin(time * 1.7 + p.number) * 0.006;
-    const o = { lean: 0.05 + run * (0.05 + 0.24 * q) * along, side: 0, twist: -0.32 * run * Math.sin(ph) * along, drop: 0.012 + run * 0.02, legs: [], hands: [], weight: [0, 0], feet: [null, null] };
+    const o = { lean: 0.05 + run * (0.05 + 0.24 * q) * along, side: 0, twist: -0.32 * run * Math.sin(ph) * along, drop: 0.012 + run * 0.02, legs: [], hands: [], weight: [0, 0], feet: [null, null], roll: 0, lift: 0, reach: 0 };
     /* 脚: 走る速さに応じて左右交互に前後へ振る。前へ振り出す間は膝をたたむ */
     [-1, 1].forEach((s, i) => {
       const f = ph + (s > 0 ? 0 : Math.PI), idle = s > 0 ? 0.05 : -0.05;
@@ -55,8 +57,8 @@ class PlayerRenderer {
     });
     const [L, R] = [0, 1], b = p.ball, bell = (x0, x1, x2, x3) => smooth(x0, x1, u) * (1 - smooth(x2, x3, u));
     const foot = (i, w, t) => { o.weight[i] = w; o.feet[i] = t; };
-    if (p.hasBall || type === 'pickup') { o.hands[L] = [-0.155, 0.42, 1.03]; o.hands[R] = [0.155, 0.42, 1.03]; o.twist *= 0.35; }
-    if (p.charge) { const c = p.chargeRatio; o.lean -= 0.10 * c; o.twist += 0.30 * c; o.drop += 0.03 * c; o.hands[L] = [-0.14, 0.47, 1.00]; }
+    if ((p.hasBall && !p.placed) || type === 'pickup') { o.hands[L] = [-0.155, 0.42, 1.03]; o.hands[R] = [0.155, 0.42, 1.03]; o.twist *= 0.35; }
+    if (p.charge && !p.placed) { const c = p.chargeRatio; o.lean -= 0.10 * c; o.twist += 0.30 * c; o.drop += 0.03 * c; o.hands[L] = [-0.14, 0.47, 1.00]; }
     if (type === 'solo') {                                 // 手を離し、右足の甲で蹴り上げる
       const c = CONFIG.action.solo.contact; foot(R, bell(0.02, c, c + 0.18, 0.92), [0.05, u < c ? 0.60 : 0.66, u < c ? 0.10 : 0.10 + 0.30 * smooth(c, c + 0.25, u)]);
       const w = bell(0.05, 0.3, 0.7, 1); o.hands[L] = [-0.17 - 0.12 * w, 0.42 - 0.04 * w, 1.03 + 0.05 * w]; o.hands[R] = [0.17 + 0.12 * w, 0.42 - 0.04 * w, 1.03 + 0.02 * w]; o.lean += 0.06 * w;
@@ -74,6 +76,11 @@ class PlayerRenderer {
       const w = bell(0, 0.22, 0.75, 1); o.lean += 0.40 * w; o.side = 0.20 * w; o.twist = lerp(o.twist, 0.62, w); o.drop += 0.12 * w; o.hands[R] = mix3(o.hands[R], [0.16, 0.24, 1.10], w); o.hands[L] = mix3(o.hands[L], [-0.06, 0.78, 0.98], w);
       o.legs[R] = { th: lerp(o.legs[R].th, 0.95, w), kn: lerp(o.legs[R].kn, 0.85, w) }; o.legs[L] = { th: lerp(o.legs[L].th, -0.62, w), kn: lerp(o.legs[L].kn, 0.25, w) };
     }
+    if (type === 'dive') {                                 // 足元を支点に体全体を横へ倒し、両手を伸ばす。指先が狙いの高さに来る角度にする
+      const w = bell(0, 0.24, 0.78, 1), k = bell(0.02, 0.22, 0.34, 0.60); o.roll = a.s * Player.diveAngle(a.z) * w; o.lean = lerp(o.lean, 0.06, w); o.twist *= 1 - w; o.lift = 0.26 * clamp(a.z / 2, 0.3, 1) * k; o.reach = w;
+      [L, R].forEach(i => { const lead = i === (a.s > 0 ? R : L); o.legs[i] = { th: lerp(o.legs[i].th, lead ? 0.42 : -0.12, w), kn: lerp(o.legs[i].kn, lead ? 0.75 : 0.22, w) }; });
+    } else if (type === 'throwup') { const w = bell(0, 0.18, 0.6, 1); o.hands[L] = mix3(o.hands[L], [-0.16, 0.30, 1.95], w); o.hands[R] = mix3(o.hands[R], [0.16, 0.30, 1.95], w); }
+    else if (type === 'card') { const w = bell(0, 0.15, 0.85, 1); o.hands[R] = mix3(o.hands[R], [0.24, 0.20, 1.98], w); }
     if (p.stunTimer > 0) {                                 // よろめき: のけぞって腕が泳ぐ
       const w = clamp(p.stunTimer / CONFIG.action.tackle.stun, 0, 1), k = Math.sin(time * 19); o.lean = lerp(o.lean, -0.34, w); o.side = 0.22 * k * w; o.drop += 0.07 * w; o.hands[L] = mix3(o.hands[L], [-0.56, 0.10, 1.30 + 0.12 * k], w); o.hands[R] = mix3(o.hands[R], [0.54, 0.16, 1.22 - 0.12 * k], w);
     }
@@ -83,8 +90,8 @@ class PlayerRenderer {
   /** 目標へなめらかに寄せ、全関節の座標を確定する */
   update(p, dt, time) {
     const t = this.target(p, time), k = 1 - Math.exp(-dt * 26); let v = this.views.get(p);
-    if (!v) { v = { lean: t.lean, side: 0, twist: 0, drop: t.drop, hands: t.hands, legs: t.legs, weight: [0, 0], feet: [[-0.1, 0, 0.09], [0.1, 0, 0.09]] }; this.views.set(p, v); }
-    for (const key of ['lean', 'side', 'twist', 'drop']) v[key] = lerp(v[key], t[key], k);
+    if (!v) { v = { lean: t.lean, side: 0, twist: 0, drop: t.drop, roll: 0, lift: 0, reach: 0, hands: t.hands, legs: t.legs, weight: [0, 0], feet: [[-0.1, 0, 0.09], [0.1, 0, 0.09]] }; this.views.set(p, v); }
+    for (const key of ['lean', 'side', 'twist', 'drop', 'roll', 'lift', 'reach']) v[key] = lerp(v[key], t[key], k);
     for (let i = 0; i < 2; i++) { v.hands[i] = mix3(v.hands[i], t.hands[i], k); v.legs[i] = { th: lerp(v.legs[i].th, t.legs[i].th, k), kn: lerp(v.legs[i].kn, t.legs[i].kn, k) }; v.weight[i] = lerp(v.weight[i], t.weight[i], Math.min(1, k * 1.5)); if (t.feet[i]) v.feet[i] = t.feet[i]; }
 
     const J = this.joints = { legs: [], arms: [] }, TH = 0.45, SH = 0.43;
@@ -100,10 +107,18 @@ class PlayerRenderer {
     Object.assign(J, { up, right: norm3(right), fwd: norm3(fwd), base, at, neck: at(0.545), head: at(0.735) });
     const lift = J.at(0.49)[2] - 1.43;                     // 手の目標は立位の高さで決めてあるので、上体の沈みに合わせる
     [-1, 1].forEach((s, i) => {
-      const c = at(0.49), sh = [c[0] + J.right[0] * s * 0.195, c[1] + J.right[1] * s * 0.195, c[2] + J.right[2] * s * 0.195], h = v.hands[i], hand = [h[0], h[1] + (p.ball ? 0 : up[1] * 0.30), h[2] + (p.ball ? 0 : lift)];
+      const c = at(0.49), sh = [c[0] + J.right[0] * s * 0.195, c[1] + J.right[1] * s * 0.195, c[2] + J.right[2] * s * 0.195], h = v.hands[i], held = p.ball && !p.placed; let hand = [h[0], h[1] + (held ? 0 : up[1] * 0.30), h[2] + (held ? 0 : lift)];
+      if (v.reach > 0.01) { const e = at(1.02); hand = mix3(hand, [e[0] + J.right[0] * s * 0.10, e[1] + 0.06, Math.max(e[2], 0.08)], v.reach); }
       const j = PlayerRenderer.joint(sh, hand, 0.29, 0.27, [s * 0.55, -0.75, -0.45]); J.arms[i] = { sh, elb: j.mid, hand: j.end };
     });
+    J.pelvis = [-0.075, 0.075].map(x => [x, 0, base[2] + 0.01]); if (Math.abs(v.roll) > 0.01 || v.lift > 0.005) PlayerRenderer.tilt(J, v.roll, v.lift);
     v.J = J; return J;
+  }
+  /** 全関節を、足元を支点に横 (右が +) へ angle だけ倒し、lift だけ浮かせる */
+  static tilt(J, angle, lift) {
+    const c = Math.cos(angle), s = Math.sin(angle), z0 = 0.12, turn = v => [v[0] * c + v[2] * s, v[1], v[2] * c - v[0] * s], move = p => { const q = turn([p[0], p[1], p[2] - z0]); return [q[0], q[1], Math.max(q[2] + z0 + lift, 0.05)]; };
+    for (const g of J.legs) for (const k of ['hip', 'knee', 'ank', 'toe', 'heel']) g[k] = move(g[k]); for (const g of J.arms) for (const k of ['sh', 'elb', 'hand']) g[k] = move(g[k]);
+    const base = move(J.base), up = turn(J.up), at = h => [base[0] + up[0] * h, base[1] + up[1] * h, base[2] + up[2] * h]; J.pelvis = J.pelvis.map(move); Object.assign(J, { base, up, right: turn(J.right), fwd: turn(J.fwd), at, neck: at(0.545), head: at(0.735) });
   }
 
   /* ----- 描画 ----- */
@@ -133,11 +148,12 @@ class PlayerRenderer {
       limb(calf, g.ank, 0.056, 0.038, L.socks); limb(g.knee, calf, 0.053, 0.056, L.skin); limb(cuff, calf, 0.057, 0.058, L.trim, false);
       limb(g.hip, g.knee, 0.084, 0.054, L.skin); limb(g.hip, hem, 0.108, 0.098, L.shorts);
     } }));
-    parts.push({ d: d0 + 0.01, f: () => { limb([-0.075, 0, J.base[2] + 0.01], [0.075, 0, J.base[2] + 0.01], 0.108, 0.108, L.shorts); this.torso(br, p, J, L, F, vis, a.s, d0); } });
+    parts.push({ d: d0 + 0.01, f: () => { limb(...J.pelvis, 0.108, 0.108, L.shorts); this.torso(br, p, J, L, F, vis, a.s, d0); } });
     J.arms.forEach(g => parts.push({ d: (depth(g.elb) + depth(g.hand)) / 2 - 0.02, f: () => {
       const hem = mix3(g.sh, g.elb, 0.72); limb(g.elb, g.hand, 0.043, 0.034, L.skin); limb(g.sh, g.elb, 0.056, 0.044, L.skin); limb(g.sh, hem, 0.074, 0.064, L.main); limb(mix3(g.sh, g.elb, 0.62), hem, 0.066, 0.066, L.trim, false); br.sphere(...W(g.hand), 0.047, L.hand, vis);
     } }));
     parts.push({ d: d0 - 0.06 - 0.10 * Math.max(0, -(F.c * cam.F[0] + F.s * cam.F[1]) * J.up[1]), f: () => this.head(br, J, L, F, vis) });
+    if (p.action && p.action.type === 'card') { const h = J.arms[1].hand, c = { yellow: [0.95, 0.72, 0.02], red: [0.80, 0.02, 0.02], black: [0.012, 0.012, 0.014] }[p.action.color]; parts.push({ d: depth(h) - 0.05, f: () => { const o = W([h[0], h[1], h[2] + 0.10]), k = cam.R; br.poly([[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([i, j]) => [o[0] + k[0] * i * 0.055, o[1] + k[1] * i * 0.055, o[2] + j * 0.08]), light.css(c, -cam.F[0], -cam.F[1], 0.4, 1, a.d)); } }); }
     if (drawBall) { const b = p.ball; parts.push({ d: (b.x - cam.px) * cam.F[0] + (b.y - cam.py) * cam.F[1], f: drawBall }); }
     ctx.lineJoin = 'round'; parts.sort((m, n) => n.d - m.d).forEach(q => q.f());
   }

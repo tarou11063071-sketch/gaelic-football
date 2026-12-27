@@ -10,7 +10,8 @@ class UIPanel {
     $('loft').addEventListener('input', ev => e.kicker.setLoft(+ev.target.value)); $('curve').addEventListener('input', ev => e.kicker.setCurve(ev.target.value / 100));
     $('windDir').addEventListener('input', ev => { e.weather.dir = ev.target.value * Math.PI / 180; this.syncWind(); });
     $('spots').addEventListener('click', ev => { const b = ev.target.closest('button'); if (b) e.placeSpot(+b.dataset.d, +b.dataset.a); });
-    $('btnSide').addEventListener('click', () => { e.side *= -1; $('btnSide').textContent = '狙うゴール：' + (e.side > 0 ? '右' : '左'); e.placeSpot(e.spot.d, e.spot.a); });
+    $('btnSide').addEventListener('click', () => { e.setSide(-e.side); this.syncSide(); e.placeSpot(e.spot.d, e.spot.a); });
+    $('btnAuto').addEventListener('click', () => e.setAutoPlay(!e.autoPlay)); $('btnRestart').addEventListener('click', () => { if (e.matchMode) e.match.start(); });
     $('btnPlace').addEventListener('click', () => this.setPlacing(!e.kicker.placing));
     $('btnPreview').addEventListener('click', () => { const v = e.kicker.preview = !e.kicker.preview; $('btnPreview').setAttribute('aria-pressed', v); $('btnPreview').textContent = '弾道予測 ' + (v ? '表示' : '非表示'); });
     $('btnReset').addEventListener('click', () => e.resetBall());
@@ -31,17 +32,23 @@ class UIPanel {
   /** 反則の警告。得点の表示とは別の場所 (画面上部) に出す */
   foulToast(title, sub) { const f = $('foul'); f.querySelector('strong').textContent = title; f.querySelector('em').textContent = sub; f.classList.remove('show'); void f.offsetWidth; f.classList.add('show'); this.foulUntil = performance.now() + 2200; }
   hideFoul() { this.foulUntil = 0; $('foul').classList.remove('show'); }
+  syncSide() { $('btnSide').textContent = '狙うゴール：' + (this.e.side > 0 ? '右' : '左'); }
+  syncAuto() { $('btnAuto').setAttribute('aria-pressed', this.e.autoPlay); $('app').classList.toggle('watching', this.e.autoPlay); this.layout(); }
   syncSound() { const m = this.e.sound.isMuted; $('btnSound').setAttribute('aria-pressed', !m); $('btnSound').textContent = 'サウンド ' + (m ? 'OFF' : 'ON'); }
-  /** キーガイドがパネルの真下まで伸びる幅では、その高さのぶんパネルを短くする */
+  /** キーガイドがパネルやミニマップの下まで伸びる幅では、その高さのぶん上へずらす */
   layout() {
-    const s = $('app').style; s.setProperty('--guide-h', '0px'); const g = $('guide').getBoundingClientRect(), p = $('panel').getBoundingClientRect();
-    if (g.width > 0 && g.right > p.left) s.setProperty('--guide-h', Math.ceil(g.height) + 8 + 'px');
+    const s = $('app').style, set = (k, v) => s.setProperty(k, Math.ceil(v) + 'px'); set('--guide-h', 0); set('--map-b', 0); const g = $('guide').getBoundingClientRect(), p = $('panel').getBoundingClientRect(), m = $('minimap').getBoundingClientRect();
+    if (g.width > 0 && g.right > p.left) set('--guide-h', g.height + 8);
+    if (g.width > 0 && m.width > 0 && g.right > m.left - 8) set('--map-b', g.height + 8);
+    /* 操作案内がミニマップに重なる幅では、左へ寄せる。寄せる幅も無ければ、ミニマップの上へ出す */
+    const q = $('minimap').getBoundingClientRect(), cx = parseFloat(s.getPropertyValue('--cx')) || innerWidth / 2, tight = q.width > 0 && cx + Math.min(310, cx - 14) > q.left - 10, shift = tight && q.left > 420;
+    s.setProperty('--prompt-x', shift ? q.left / 2 + 'px' : 'var(--cx, 50%)'); s.setProperty('--prompt-w', shift ? q.left - 24 + 'px' : 'calc(var(--cx, 50vw) * 2 - 28px)'); set('--prompt-b', tight && !shift ? innerHeight - q.top + 8 : g.height + 26);
   }
   syncControl(mode) { $('app').dataset.control = mode; this.layout(); $('btnReset').textContent = mode === 'player' ? '最初の配置へ（R）' : 'やり直す（R）'; }
   /** キーガイド: 押しているキーを光らせ、今は使えない操作を薄くする */
   syncGuide(input, p) {
     for (const k of this.keyEls) {
-      k.el.classList.toggle('on', k.acts.some(a => input.isDown(a))); k.el.classList.toggle('off', k.need === 'ball' ? !p.hasBall : k.need === 'free' ? !!p.ball : false);
+      k.el.classList.toggle('on', k.acts.some(a => input.isDown(a))); k.el.classList.toggle('off', k.need === 'ball' ? !p.hasBall : k.need === 'free' ? !!p.ball : k.need === 'mark' ? !(this.e.match.offer && this.e.match.offer.player === p) : false);
     }
   }
   hideToast() { $('banner').classList.remove('show'); this.until = 0; }

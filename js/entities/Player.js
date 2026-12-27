@@ -6,8 +6,12 @@
    --------------------------------------------------------------------- */
 class Player {
   constructor(o) {
-    this.id = o.id; this.team = o.team; this.number = o.number; this.role = o.role;
+    this.id = o.id; this.team = o.team; this.number = o.number; this.role = o.role;    // role: GK / DF / MF / FW。試合では GK / FB / HB / MF / HF / FF
+    this.lookIndex = o.lookIndex || 0;                     // 肌・髪・靴の組み合わせ
     this.radius = CONFIG.player.radius; this.onEvent = null;
+    this.judgeTackle = null;                               // (自分, 相手) => 'win' | 'miss' | 'foul'。無ければ必ず成功 (練習モード)
+    this.home = { x: o.x, y: o.y };                        // 右へ攻める場合の基準位置
+    this.isKeeper = o.role === 'GK'; this.cards = 0; this.fouls = 0; this.out = null;   // out = 退場中なら { type, t }
     this.reset(o.x, o.y, o.facingAngle || 0);
   }
 
@@ -22,6 +26,9 @@ class Player {
     this.action = null; this.charge = null;
     this.stunTimer = 0; this.tackleCooldown = 0; this.catchCooldown = 0;
     this.runPhase = 0; this.grab = null; this.spinX = 0;
+    this.placed = null;                                    // 地面に置いたボールの位置。セットプレーで蹴る前だけ入る
+    this.protect = null;                                   // タックルされない範囲 { x, y, t }
+    this.target = null; this.thinkTimer = Math.random() * 0.3; this.plan = null; this.holdTime = 0;   // CPU 用: 向かう先、次に考えるまで、予約した動作、保持した時間
   }
 
   get speed() { return Math.hypot(this.vx, this.vy); }
@@ -33,12 +40,24 @@ class Player {
   step(dt, opponents) {
     this.stunTimer = Math.max(0, this.stunTimer - dt); this.tackleCooldown = Math.max(0, this.tackleCooldown - dt); this.catchCooldown = Math.max(0, this.catchCooldown - dt);
     if (this.charge) this.charge.t += dt;
+    if (this.protect && ((this.protect.t -= dt) <= 0 || Math.hypot(this.x - this.protect.x, this.y - this.protect.y) > CONFIG.rules.protect.dist)) this.protect = null;
     this.updateAction(dt, opponents);
+    if (this.placed) { this.stepPlaced(dt); return; }
     this.move(dt);
     this.updateStamina(dt);
     this.countSteps(dt);
     this.runPhase = (this.runPhase + TAU * this.speed / (1.1 + 0.38 * this.speed) * dt) % TAU;
     if (this.ball) this.carry(dt);
+  }
+
+  /** ボールを地面に置いて構える。方向キーでボールの周りを回り、狙いを決める */
+  setPlaced(b, angle) {
+    this.loseBall(); this.action = null; this.stunTimer = 0; this.ball = b; b.carriedBy = this; this.hasBall = true; this.placed = { x: b.x, y: b.y }; this.facingAngle = angle; this.stepPlaced(0);
+  }
+  stepPlaced(dt) {
+    const I = this.intent, a = this.action, len = Math.hypot(I.x, I.y), back = a && a.launch ? lerp(0.95, 0.42, clamp(a.t / a.dur / CONFIG.action[a.type].contact, 0, 1)) : 0.95;
+    if (len > 0.05 && !(a && a.launch)) this.facingAngle = turnTo(this.facingAngle, Math.atan2(I.y, I.x), (this.charge ? CONFIG.player.aimTurnRate * 0.6 : CONFIG.player.aimTurnRate) * dt);
+    this.x = this.placed.x - Math.cos(this.facingAngle) * back; this.y = this.placed.y - Math.sin(this.facingAngle) * back; this.vx = this.vy = 0; this.dashing = false; this.updateStamina(dt); this.carry(dt);
   }
 
   move(dt) {
@@ -52,7 +71,8 @@ class Player {
     if (lunging) {                                         // 踏み込み: 立ったままでも時間内に約 1.6m 進む
       const T = CONFIG.action.tackle, v = Math.max(T.lunge / T.time, a.speed0);
       this.vx = Math.cos(this.facingAngle) * v; this.vy = Math.sin(this.facingAngle) * v;
-    } else {
+    } else if (a && a.type === 'dive') { const k = 1 - smooth(0.42, 0.72, a.t / a.dur); this.vx = a.vx * k; this.vy = a.vy * k; }
+    else {
       if (moving) {
         let max = this.ball ? (this.dashing ? P.carryDash : P.carryRun) : (this.dashing ? P.dash : P.run);
         if (a && a.type === 'pickup') max *= CONFIG.action.pickup.slow;
@@ -64,7 +84,7 @@ class Player {
     this.x += this.vx * dt; this.y += this.vy * dt;
 
     /* 向き。チャージ中はゆっくり回り、方向キーで照準を細かく合わせられる */
-    if (lunging || this.stunTimer > 0 || (a && a.launch)) return;
+    if (lunging || this.stunTimer > 0 || (a && (a.launch || a.type === 'dive'))) return;
     if (moving) this.facingAngle = turnTo(this.facingAngle, Math.atan2(iy, ix), (this.charge ? P.aimTurnRate : P.turnRate) * dt);
     else if (this.lookAt && !this.charge) { const lx = this.lookAt.x - this.x, ly = this.lookAt.y - this.y; if (lx * lx + ly * ly > 0.3) this.facingAngle = turnTo(this.facingAngle, Math.atan2(ly, lx), P.idleTurnRate * dt); }
   }
@@ -96,16 +116,17 @@ class Player {
   }
   gain() { this.hasBall = true; this.clearSteps(); this.lastPlayAction = null; this.emit('possession'); }
   /** ボールを直接持たせる (配置のリセット用) */
-  give(b) { this.ball = b; b.carriedBy = this; this.grab = null; this.action = null; this.gain(); this.carry(0); }
+  give(b) { this.placed = null; this.ball = b; b.carriedBy = this; this.grab = null; this.action = null; this.gain(); this.carry(0); }
   loseBall(cooldown) {
     const b = this.ball; if (b) b.carriedBy = null;
-    this.ball = null; this.hasBall = false; this.charge = null; this.grab = null; this.clearSteps(); this.lastPlayAction = null; this.catchCooldown = Math.max(this.catchCooldown, cooldown || 0);
+    this.ball = null; this.hasBall = false; this.placed = null; this.charge = null; this.grab = null; this.clearSteps(); this.lastPlayAction = null; this.catchCooldown = Math.max(this.catchCooldown, cooldown || 0);
     return b;
   }
 
   /** 保持中のボールの位置を、動作に合わせて決める */
   carry(dt) {
     const H = CONFIG.hold, A = CONFIG.action, b = this.ball, a = this.action, u = a ? clamp(a.t / a.dur, 0, 1) : 0, r = b.r;
+    if (this.placed) { b.x = this.placed.x; b.y = this.placed.y; b.z = r; this.sync(b, 0, 0); return; }
     let f = H.offset, z = H.z, spin = 0;
     if (a && a.type === 'solo') {
       const S = A.solo, c = S.contact;
@@ -134,11 +155,11 @@ class Player {
 
   /* ----- アクションの開始。できない状態なら false を返す ----- */
   startSolo() {
-    if (!this.hasBall || this.isBusy || this.charge) return false;
+    if (!this.hasBall || this.placed || this.isBusy || this.charge) return false;
     this.action = { type: 'solo', t: 0, dur: CONFIG.action.solo.time }; return true;
   }
   startBounce() {
-    if (!this.hasBall || this.isBusy || this.charge) return false;
+    if (!this.hasBall || this.placed || this.isBusy || this.charge) return false;
     const foul = this.lastPlayAction === 'bounce';
     this.action = { type: 'bounce', t: 0, dur: CONFIG.action.bounce.time, foul };
     if (foul) this.emit('foul', { type: 'doubleBounce' });
@@ -155,9 +176,10 @@ class Player {
     }
     return best;
   }
-  startHandpass(mates) {
-    if (!this.hasBall || this.isBusy || this.charge) return false;
-    const A = CONFIG.action.handpass, t = this.passTarget(mates), dir = this.facingAngle + (t ? t.off * A.assist : 0);
+  /** aim = { player, dir, dist } を渡すと、その向きへ正確に出す (CPU 用) */
+  startHandpass(mates, aim) {
+    if (!this.hasBall || this.placed || this.isBusy || this.charge) return false;
+    const A = CONFIG.action.handpass, t = aim || this.passTarget(mates), dir = aim ? aim.dir : this.facingAngle + (t ? t.off * A.assist : 0);
     const v = t ? lerp(A.vMin, A.vMax, clamp((t.dist - A.assistMin) / (A.assistMax - A.assistMin), 0, 1)) : (A.vMin + A.vMax) / 2;
     const b = this.loseBall(CONFIG.action.regrab.pass);
     this.action = { type: 'handpass', t: 0, dur: A.time };
@@ -173,6 +195,19 @@ class Player {
     const A = CONFIG.action[type], c = Math.cos(this.facingAngle), s = Math.sin(this.facingAngle), v = A.v0 + A.v1 * ratio;
     this.action = { type, t: 0, dur: A.time, ratio, launch: { vx: c * v, vy: s * v, vz: A.vz0 + A.vz1 * ratio, wx: s * A.spin, wy: -c * A.spin, wz: 0 } };   // spin はバックスピン
     return true;
+  }
+  /** 蹴り出しの速度を直接決めて蹴る (CPU とアシスト付きキックアウト用) */
+  startKick(type, launch, ratio) {
+    this.charge = null; if (!this.hasBall || this.isBusy) return false;
+    this.facingAngle = Math.atan2(launch.vy, launch.vx); this.action = { type, t: 0, dur: CONFIG.action[type].time, ratio, launch }; return true;
+  }
+  /** 横っ飛びで体を倒す角度 (rad)。低いボールほど水平に近い */
+  static diveAngle(z) { return Math.acos(clamp((z - 0.35) / 2.0, 0.12, 0.92)); }
+  /** 横っ飛び。(vx, vy) へ跳び、z の高さへ手を伸ばす */
+  startDive(vx, vy, z) {
+    if (this.ball || this.isBusy) return false;
+    const right = vx * Math.sin(this.facingAngle) - vy * Math.cos(this.facingAngle);
+    this.action = { type: 'dive', t: 0, dur: CONFIG.action.dive.time, vx, vy, z, s: right >= 0 ? 1 : -1 }; this.emit('lunge'); return true;
   }
   startTackle() {
     if (this.ball || this.isBusy || this.tackleCooldown > 0) return false;
@@ -204,6 +239,8 @@ class Player {
       const dx = o.x - this.x, dy = o.y - this.y, d = Math.hypot(dx, dy);
       if (d > T.reach || dx * fx + dy * fy < T.cone * d) continue;
       a.hit = true;
+      const verdict = this.judgeTackle ? this.judgeTackle(this, o) : 'win'; if (verdict === 'miss') return;
+      if (verdict === 'foul') { o.vx += fx * 2.4; o.vy += fy * 2.4; o.stunTimer = CONFIG.action.tackle.stun; this.emit('foul', { type: 'tackle', victim: o }); return; }
       const dir = this.facingAngle + (Math.random() * 2 - 1) * T.spread * Math.PI / 180, v = lerp(T.vMin, T.vMax, Math.random()), b = o.loseBall(CONFIG.action.regrab.tackled);
       o.action = null; o.stunTimer = T.stun; o.vx += fx * 2.4; o.vy += fy * 2.4;
       this.catchCooldown = CONFIG.action.regrab.tackler;
@@ -215,8 +252,9 @@ class Player {
   /* ----- ぶつかり合い ----- */
   static separate(players) {
     for (let i = 0; i < players.length; i++) for (let j = i + 1; j < players.length; j++) {
-      const a = players[i], b = players[j], dx = b.x - a.x, dy = b.y - a.y, d = Math.hypot(dx, dy), R = a.radius + b.radius;
-      if (d >= R) continue;
+      const a = players[i], b = players[j], dx = b.x - a.x, dy = b.y - a.y, R = a.radius + b.radius;
+      if (dx >= R || dx <= -R || dy >= R || dy <= -R) continue;
+      const d = Math.hypot(dx, dy); if (d >= R || a.placed || b.placed) continue;
       const nx = d > 1e-4 ? dx / d : 1, ny = d > 1e-4 ? dy / d : 0, push = (R - d) / 2, vn = (b.vx - a.vx) * nx + (b.vy - a.vy) * ny;
       a.x -= nx * push; a.y -= ny * push; b.x += nx * push; b.y += ny * push;
       if (vn < 0) { a.vx += nx * vn * 0.5; a.vy += ny * vn * 0.5; b.vx -= nx * vn * 0.5; b.vy -= ny * vn * 0.5; }

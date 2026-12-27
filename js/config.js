@@ -45,19 +45,21 @@ const CONFIG = {
     kick: { time: 0.25, contact: 0.30, charge: 0.85, v0: 15, v1: 17, vz0: 3.5, vz1: 4.5, spin: 5 },
     high: { time: 0.25, contact: 0.30, charge: 0.95, v0: 14, v1: 16, vz0: 8.5, vz1: 7.5, spin: 26 },
     tackle: { time: 0.28, cooldown: 0.70, lunge: 1.6, reach: 1.3, cone: 0.35, vMin: 6, vMax: 9, vz: 2.5, spread: 40, stun: 0.35 },
+    dive: { time: 0.78, reach: 2.05, radius: 0.46, vMax: 6.4 },                         // GK の横っ飛び。reach = 足元から指先まで
     regrab: { kick: 0.50, pass: 0.40, tackled: 0.60, tackler: 0.22 }                    // 手放した直後に自分で取り直せない時間
   },
 
   /* ----- キー割り当て (KeyboardEvent.code)。日本語入力がオンでも反応する ----- */
   keys: {
     up: ['KeyW', 'ArrowUp'], down: ['KeyS', 'ArrowDown'], left: ['KeyA', 'ArrowLeft'], right: ['KeyD', 'ArrowRight'],
-    dash: ['ShiftLeft', 'ShiftRight'], solo: ['KeyE'], bounce: ['KeyQ'], handpass: ['KeyJ'], kick: ['KeyK'], high: ['Space'], tackle: ['KeyL'],
+    dash: ['ShiftLeft', 'ShiftRight'], solo: ['KeyE'], bounce: ['KeyQ'], handpass: ['KeyJ'], kick: ['KeyK'], high: ['Space'], tackle: ['KeyL'], mark: ['KeyM'],
     switch: ['Tab', 'KeyC'], camera: ['KeyC'], reset: ['KeyR'], cancel: ['Escape']
   },
 
   /* ----- チーム。色は sRGB。初期配置は右ゴールを攻める場合の座標 ----- */
   teams: {
     home: {
+      name: 'HOME', abbr: 'DUB', color: '#1fae6d',         // 略称はスコアボード、color はスコアボードの帯とミニマップの点
       kit: { main: '#00864f', sub: '#f4f4ee', shorts: '#f1f1ea', socks: '#00784a', trim: '#f4f4ee', pattern: 'stripes' },
       gkKit: { main: '#23282d', sub: '#1fae6d', shorts: '#23282d', socks: '#23282d', trim: '#1fae6d', pattern: 'band' },
       players: [
@@ -66,6 +68,7 @@ const CONFIG = {
       ], start: 8
     },
     away: {
+      name: 'AWAY', abbr: 'KER', color: '#e0ab2c',
       kit: { main: '#14234a', sub: '#e0ab2c', shorts: '#14234a', socks: '#14234a', trim: '#e0ab2c', pattern: 'band' },
       gkKit: { main: '#7a1f33', sub: '#e0ab2c', shorts: '#14234a', socks: '#7a1f33', trim: '#e0ab2c', pattern: 'band' },
       players: [
@@ -74,6 +77,59 @@ const CONFIG = {
       ]
     }
   },
+  referee: { kit: { main: '#1b1d20', sub: '#e9e5d8', shorts: '#17181b', socks: '#17181b', trim: '#e9e5d8', pattern: 'band' } },
   startBall: { x: 25, y: 0 },
+
+  /* ----- ルール。presets の値を変えると、その規則だけを入り切りできる ----- */
+  rules: {
+    preset: '2026',
+    presets: {
+      '2026': {
+        twoPointer: true,                  // 40m アークの外からのキックは 2 点
+        soloAndGo: true,                   // 反則を受けた側は、ソロですぐ再開できる
+        longKickout: true,                 // キックアウトは 40m アークを越えるまで味方が触れない
+        keeperPass: true,                  // GK への戻しの制限
+        numbers: true,                     // 4v3: 自陣に 4 人、敵陣に 3 人を残す
+        countdown: true,                   // 残り時間を表示する
+        hooter: 'dead'                     // 'dead' = 時間切れのあとボールが止まった瞬間に終了 / 'now' = 時間切れで即終了 (与えられたフリーキックとペナルティだけ行う)
+      },
+      classic: { twoPointer: false, soloAndGo: false, longKickout: false, keeperPass: false, numbers: false, countdown: false, hooter: 'dead' }
+    },
+    minBack: { 7: 3, 11: 4, 15: 4 }, minFront: { 7: 2, 11: 3, 15: 3 },   // 残す人数 (GK を含む自陣 / 敵陣)。7 人制は全員が固定されるので 1 人ずつ減らす
+    numbersGrace: 2,                       // 人数違反を見逃す秒数
+    markWindow: 2, markLine: 45, markCatch: 20,                         // マークを宣言できる秒数、キックアウトの捕球線、敵陣での捕球範囲
+    freeDistance: 13, freeMin: 13,         // 相手が離れる距離、ゴールラインに近すぎるフリーキックを下げる位置
+    protect: { dist: 4, time: 2 },         // ソロ＆ゴーとマークの直後にタックルされない範囲
+    tackle: { behind: 0.62, foulBehind: 0.60, foulFront: 0.13, cynicalSpeed: 7.2, black: 0.30, yellow: 0.16, persistent: 3 },
+    sinBin: 1 / 6                          // ブラックカードの退場時間。前後半 1 つ分に対する割合 (3 分なら 30 秒)
+  },
+
+  /* ----- 試合の進行 (秒) ----- */
+  match: {
+    halfMinutes: 3, size: 15, difficulty: 'club', tactic: 'balanced',
+    throwIn: 1.7, celebration: 2.2, halftime: 3,
+    delay: { wide: 1.5, fortyFive: 1.2, sideline: 0.7, foul: 0.55, card: 1.9, mark: 0.15, penalty: 1.2 },   // 笛からボールを置くまでの間
+    takerLimit: 2.6,                       // キッカーが着くまで待つ上限
+    cpuWait: [1.0, 1.5],                   // CPU がセットプレーを始めるまでの間
+    autoTake: 12,                          // 操作がないとき、自動で蹴るまでの時間
+    overtimeLimit: 30                      // 時間切れのあともボールが止まらないときの打ち切り
+  },
+
+  /* ----- CPU の強さ。think = 判断の間隔 (秒)、〜Err = 角度の標準偏差 (度)、mates = 自チームの CPU に使う強さ
+     judge = 自分の精度を正しく見積もれる度合い (低いと無理なシュートを打つ)、hands = 競り合いで先に触れる距離の差 (m) ----- */
+  ai: {
+    difficulty: {
+      beginner:    { think: 0.45, passErr: 6.5, shotErr: 6.4, powerErr: 0.075, press: 1, pressGap: 1.5, tackle: 0.20, win: 0.45, discipline: 0.55, two: 0.10, goal: 0.35, run: 0.35, pace: 0.86, pass: 0.75, solo: 0.10, mark: 0.35, gkReact: 0.34, gkReach: 0.74, gkCatch: 0.35, judge: 0.55, hands: -0.22, mates: 'club' },
+      club:        { think: 0.30, passErr: 3.8, shotErr: 4.4, powerErr: 0.050, press: 1, pressGap: 0.9, tackle: 0.36, win: 0.60, discipline: 0.70, two: 0.30, goal: 0.50, run: 0.60, pace: 0.95, pass: 0.90, solo: 0.30, mark: 0.55, gkReact: 0.24, gkReach: 0.88, gkCatch: 0.50, judge: 0.80, hands: 0.00, mates: 'club' },
+      county:      { think: 0.18, passErr: 2.3, shotErr: 3.0, powerErr: 0.034, press: 2, pressGap: 0.6, tackle: 0.42, win: 0.72, discipline: 0.84, two: 0.60, goal: 0.62, run: 0.85, pace: 0.985, pass: 1.00, solo: 0.55, mark: 0.75, gkReact: 0.17, gkReach: 0.98, gkCatch: 0.62, judge: 0.95, hands: 0.10, mates: 'club' },
+      all_ireland: { think: 0.10, passErr: 1.4, shotErr: 2.0, powerErr: 0.022, press: 2, pressGap: 0.4, tackle: 0.40, win: 0.82, discipline: 0.92, two: 0.85, goal: 0.75, run: 1.00, pace: 1.0, pass: 1.12, solo: 0.90, mark: 0.90, gkReact: 0.11, gkReach: 1.05, gkCatch: 0.74, judge: 1.00, hands: 0.20, mates: 'county' }
+    },
+    /* line = 全体の押し上げ (m)、press = プレスを始める距離、forward = 前へ急ぐ度合い、width = 横幅 */
+    tactic: {
+      attacking: { line: 7, press: 30, forward: 1.25, width: 1.08, drop: 0.80 },
+      balanced:  { line: 0, press: 22, forward: 1.00, width: 1.00, drop: 1.00 },
+      counter:   { line: -7, press: 14, forward: 1.45, width: 0.90, drop: 1.25 }
+    }
+  },
   audio: { volume: 0.75 }
 };

@@ -79,7 +79,7 @@ class Camera {
     add(b[0], b[1], 0); pts.push([b[0], b[1], Math.max(0, b[2])]); if (!shot) add(p.x, p.y, 0);
     const dg = Math.hypot(G - b[0], b[1]), toward = shot ? (v[0] * (G - b[0]) - v[1] * b[1]) / (Math.hypot(v[0], v[1]) * dg + 1e-3) : 0;
     if (dg < (focus.aiming ? 58 : 34) || (shot && dg < 52 && toward > 0.75)) pts.push(...goal);
-    return { eye, speed: shot ? 3.6 : focus.aiming ? 2.6 : 3.4, ...this.frame(pts, eye, (shot ? 36 : 27) * asp, 0.14) };
+    return { eye, speed: shot ? 3.6 : focus.aiming ? 2.6 : 3.4, ...this.frame(pts, eye, (shot ? 40 : focus.wide || 27) * asp, 0.14) };
   }
 
   /**

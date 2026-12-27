@@ -14,7 +14,8 @@ html, body { height: 100%; margin: 0; overflow: hidden; background: #0c1310; col
 #glCanvas, #fxCanvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
 #fxCanvas { touch-action: none; }
 #app[data-control="mouse"] #fxCanvas { cursor: crosshair; }
-#app[data-control="mouse"] .player-only, #app[data-control="player"] .mouse-only { display: none; }
+#app[data-control="mouse"] .player-only, #app:not([data-control="mouse"]) .mouse-only, #app[data-control="match"] .practice-only, #app:not([data-control="match"]) .match-only { display: none !important; }
+#app[data-control="match"].watching #guide, #app[data-control="match"].watching #prompt { visibility: hidden; }
 #vignette { position: absolute; inset: 0; pointer-events: none; background: radial-gradient(ellipse at 50% 46%, transparent 52%, rgb(0 0 0 / 34%) 100%); }
 
 /* スコアボード */
@@ -25,6 +26,68 @@ html, body { height: 100%; margin: 0; overflow: hidden; background: #0c1310; col
 .sb-name { font-size: 14px; letter-spacing: .03em; color: var(--ink-dim); padding: 9px 0; white-space: nowrap; }
 .sb-score { font-size: 23px; font-weight: 700; font-variant-numeric: tabular-nums; line-height: 1; white-space: nowrap; }
 .sb-score small { font-size: 13px; font-weight: 500; color: var(--ink-dim); margin-left: 5px; }
+
+/* 試合: 中継風のスコアボード。左端の色帯がチーム色 */
+#tv { position: absolute; top: max(14px, env(safe-area-inset-top)); left: max(14px, env(safe-area-inset-left)); display: grid; pointer-events: none; font-family: var(--face-num); font-variant-numeric: tabular-nums; }
+.tv-row { position: relative; display: grid; grid-template-columns: 6px 50px 66px 46px; align-items: center; height: 33px; background: rgb(12 19 16 / 86%); border-bottom: 1px solid rgb(243 239 228 / 14%); }
+.tv-row:first-child { border-radius: 4px 4px 0 0; }
+.tv-row > i { align-self: stretch; background: var(--team); }
+.tv-row:first-child > i { border-top-left-radius: 4px; }
+.tv-row > b { padding-left: 10px; font-size: 18px; letter-spacing: .04em; }
+.tv-score { font-size: 22px; font-weight: 700; text-align: right; }
+.tv-total { font-size: 14px; color: var(--ink-dim); padding-left: 7px; }
+.tv-row.bump { animation: tvBump 1.4s ease-out; }
+@keyframes tvBump { 0%, 45% { background: var(--team); } 100% { background: rgb(12 19 16 / 86%); } }
+.tv-time { display: flex; align-items: center; gap: 12px; justify-self: start; height: 27px; padding: 0 13px 0 16px; background: var(--ink); color: #14201a; border-radius: 0 0 4px 4px; }
+.tv-time span { font-size: 13px; font-weight: 600; letter-spacing: .05em; }
+.tv-time b { font-size: 19px; }
+#tv.late .tv-time { background: var(--amber); }
+.tv-cards { position: absolute; left: calc(100% + 7px); display: flex; gap: 6px; align-items: center; white-space: nowrap; }
+.tv-cards span { display: flex; align-items: center; gap: 5px; font-size: 14px; font-weight: 700; text-shadow: 0 1px 3px rgb(0 0 0 / 80%); }
+.tv-cards i { display: grid; place-items: center; width: 17px; height: 23px; border-radius: 2px; font: 700 11px var(--face-num); color: #14201a; background: #f2c21a; box-shadow: 0 1px 3px rgb(0 0 0 / 50%); text-shadow: none; }
+.tv-cards .black i { background: #101213; color: #fff; outline: 1px solid rgb(255 255 255 / 55%); }
+.tv-cards .red i { background: #d02a20; color: #fff; }
+
+/* 試合: 上からすべり降りるバナー */
+#tvBanner { --flag: #cfd6cf; position: absolute; left: var(--cx, 50%); top: max(14px, env(safe-area-inset-top)); z-index: 4; display: grid; grid-template-columns: 12px auto; column-gap: 16px; align-items: center; max-width: calc(100% - 28px); padding: 11px 26px 11px 0; background: rgb(10 16 13 / 88%); border-radius: 4px; overflow: hidden; opacity: 0; pointer-events: none; transform: translate(-50%, calc(-100% - 24px)); transition: transform .32s cubic-bezier(.2,.8,.2,1), opacity .2s; }
+#tvBanner.show { opacity: 1; transform: translate(-50%, 0); }
+#tvBanner > i { align-self: stretch; margin: -11px 0; background: var(--flag); }
+#tvBanner strong { display: block; font: 700 clamp(20px, 2.7vw, 33px)/1.1 var(--face-num); letter-spacing: .01em; white-space: nowrap; }
+#tvBanner em { display: block; margin-top: 4px; font: 400 13px/1.45 var(--face); color: rgb(243 239 228 / 82%); }
+#tvBanner[data-kind="goal"] { --flag: #17b45c; background: rgb(8 74 38 / 92%); }
+#tvBanner[data-kind="two"] { --flag: #f58a1f; background: rgb(104 52 6 / 92%); }
+#tvBanner[data-kind="point"] { --flag: #ffffff; }
+#tvBanner[data-kind="wide"] { --flag: #8d9591; }
+#tvBanner[data-kind="foul"] { --flag: #ff8a5c; background: rgb(94 24 14 / 92%); }
+#tvBanner[data-kind="yellow"] { --flag: #f2c21a; }
+#tvBanner[data-kind="black"] { --flag: #000; background: rgb(28 30 32 / 95%); box-shadow: 0 0 0 1px rgb(255 255 255 / 34%); }
+#tvBanner[data-kind="red"] { --flag: #ff3b2e; background: rgb(110 14 10 / 94%); }
+
+/* 試合: セットプレーの操作案内とミニマップ */
+#prompt { position: absolute; left: var(--prompt-x, 50%); bottom: var(--prompt-b, 66px); transform: translate(-50%, 8px); width: max-content; max-width: min(620px, var(--prompt-w, 90vw)); padding: 9px 18px; background: rgb(10 16 13 / 84%); border-left: 4px solid var(--amber); border-radius: 3px; font-size: 13px; line-height: 1.75; opacity: 0; pointer-events: none; transition: opacity .2s, transform .25s; }
+#prompt.show { opacity: 1; transform: translate(-50%, 0); }
+#prompt b { font-size: 15px; margin-right: 6px; }
+#prompt kbd, #tvBanner kbd { font: 600 11px var(--face); padding: 1px 6px; margin: 0 2px; background: rgb(10 16 13 / 60%); border: 1px solid var(--edge-strong); border-radius: 3px; }
+#minimap { position: absolute; right: calc(max(14px, env(safe-area-inset-right)) + var(--inset, 0px)); bottom: calc(max(12px, env(safe-area-inset-bottom)) + var(--map-b, 0px)); width: 226px; height: 146px; background: rgb(14 22 18 / 50%); border: 1px solid var(--edge); border-radius: 5px; pointer-events: none; }
+
+/* 試合: ハーフタイムと試合終了 */
+#overlay { position: absolute; inset: 0; z-index: 5; display: grid; place-items: center; padding: 14px; background: rgb(6 11 9 / 46%); opacity: 0; visibility: hidden; transition: opacity .3s, visibility 0s .3s; overflow-y: auto; }
+#overlay.show { opacity: 1; visibility: visible; transition: opacity .3s .25s; }
+.ov-card { width: min(440px, 100%); padding: 20px 24px 16px; background: rgb(12 19 16 / 94%); border: 1px solid var(--edge); border-radius: 8px; text-align: center; }
+.ov-card h2 { margin: 0; font: 700 30px/1.1 var(--face-num); letter-spacing: .04em; }
+.ov-card p { margin: 5px 0 0; font-size: 13px; color: var(--ink-dim); }
+#ovScore { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 14px 0 8px; font-family: var(--face-num); font-variant-numeric: tabular-nums; }
+#ovScore div { padding: 8px 4px 9px; background: rgb(243 239 228 / 6%); border-top: 4px solid var(--team); }
+#ovScore b { display: block; font-size: 15px; letter-spacing: .05em; }
+#ovScore span { font-size: 31px; font-weight: 700; line-height: 1.1; }
+#ovScore small { margin-left: 6px; font-size: 16px; color: var(--ink-dim); }
+.ov-card table { width: 100%; border-collapse: collapse; }
+.ov-card td { width: 23%; padding: 4px 0; font: 700 17px var(--face-num); font-variant-numeric: tabular-nums; }
+.ov-card th { padding: 4px 0; font: 500 13px var(--face); color: rgb(243 239 228 / 82%); }
+.ov-card tr + tr { border-top: 1px solid rgb(243 239 228 / 9%); }
+.ov-card th i { display: block; height: 4px; margin: 4px 0 2px; border-radius: 2px; background: linear-gradient(90deg, #1fae6d var(--p), #e0ab2c var(--p)); }
+#ovAction { margin-top: 14px; min-height: 40px; padding: 8px 26px; background: var(--amber); border: 0; border-radius: 5px; color: #1b1205; font: 700 15px var(--face); cursor: pointer; }
+#ovAction:hover { background: #ffb04c; }
 
 /* 操作パネル */
 #panel { position: absolute; top: max(14px, env(safe-area-inset-top)); right: max(14px, env(safe-area-inset-right)); width: 292px; max-height: calc(100% - 14px - var(--guide-h, 0px) - max(14px, env(safe-area-inset-top))); overflow-y: auto; scrollbar-width: thin; background: var(--glass); border: 1px solid var(--edge); border-radius: 6px; backdrop-filter: blur(14px) saturate(1.2); -webkit-backdrop-filter: blur(14px) saturate(1.2); }
@@ -39,7 +102,7 @@ html, body { height: 100%; margin: 0; overflow: hidden; background: #0c1310; col
 .row > .lab { display: flex; justify-content: space-between; font-size: 12px; color: var(--ink-dim); }
 .row > .lab output { color: var(--ink); font-family: var(--face-num); font-size: 14px; font-variant-numeric: tabular-nums; }
 .seg { display: flex; border: 1px solid var(--edge-strong); border-radius: 4px; overflow: hidden; }
-.seg button { flex: 1 1 0; min-height: 32px; padding: 5px 4px; background: transparent; border: 0; border-left: 1px solid var(--edge); color: var(--ink); font: 500 13px var(--face); cursor: pointer; white-space: nowrap; }
+.seg button { flex: 1 1 auto; min-height: 32px; padding: 5px 4px; background: transparent; border: 0; border-left: 1px solid var(--edge); color: var(--ink); font: 500 13px var(--face); cursor: pointer; white-space: nowrap; }
 .seg button:first-child { border-left: 0; }
 .seg button:hover { background: rgb(243 239 228 / 10%); }
 .seg button[aria-pressed="true"] { background: var(--ink); color: #14201a; font-weight: 700; }
@@ -58,6 +121,9 @@ input[type="range"] { width: 100%; height: 22px; margin: 0; accent-color: var(--
 #windBox b { display: block; font: 700 19px/1.1 var(--face-num); font-variant-numeric: tabular-nums; }
 #windBox span { font-size: 11px; color: var(--ink-dim); }
 #windBox.strong b { color: var(--amber); }
+
+#app[data-control="match"] #windBox { top: calc(max(14px, env(safe-area-inset-top)) + 105px); padding-block: 4px; }
+#app[data-control="match"] #windBox svg { width: 34px; height: 34px; }
 
 /* 判定表示 */
 #banner { position: absolute; left: var(--cx, 50%); bottom: max(88px, calc(var(--guide-h, 0px) + 24px)); transform: translate(-50%, 14px); display: grid; grid-template-columns: 14px auto; column-gap: 16px; align-items: center; padding: 13px 26px 13px 0; background: rgb(10 16 13 / 80%); border-radius: 3px; overflow: hidden; opacity: 0; pointer-events: none; transition: opacity .25s, transform .35s cubic-bezier(.2,.8,.2,1); }
@@ -98,13 +164,23 @@ input[type="range"] { width: 100%; height: 22px; margin: 0; accent-color: var(--
 @media (hover: none), (max-width: 760px) { #hint .pc { display: none; } }
 /* 通知が左上の風の表示に重なる幅では、その下へずらす */
 @media (max-width: 1300px) { #foul { top: 146px; } }
+/* バナーが左上のスコアボードに重なる幅では、その下へずらす */
+@media (max-width: 1000px) { #tvBanner { top: 116px; } }
+@media (max-height: 560px) { .ov-card { padding: 12px 20px 10px; } .ov-card td, .ov-card th { padding: 1px 0; } #ovScore { margin: 8px 0 4px; } #ovAction { margin-top: 8px; min-height: 34px; } #minimap { width: 158px; height: 102px; } }
+@media (max-height: 460px) { #ovSub, #ovNote { display: none; } .ov-card h2 { font-size: 18px; } #ovScore { margin: 5px 0 2px; } #ovScore div { padding: 2px 4px; } #ovScore b { display: inline; margin-right: 8px; } #ovScore span { font-size: 20px; } .ov-card td { font-size: 14px; line-height: 1.25; } .ov-card th { font-size: 11px; line-height: 1.25; } .ov-card th i { margin: 2px 0 1px; } #ovAction { margin-top: 6px; min-height: 30px; padding: 4px 20px; } }
 @media (max-height: 480px) { #foul { top: 66px; padding: 7px 14px 8px; } }
 @media (max-width: 760px) {
+  #minimap { width: 158px; height: 102px; }
+  .tv-row { grid-template-columns: 5px 44px 58px 40px; height: 29px; }
+  .tv-score { font-size: 19px; } .tv-row > b { font-size: 16px; }
+  #tvBanner { padding-right: 16px; column-gap: 12px; } #app[data-control="match"] #windBox { top: calc(max(14px, env(safe-area-inset-top)) + 97px); }
+  #tvBanner { top: 172px; } #tvBanner em { font-size: 12px; }
   #foul { padding-inline: 12px; }
   #hint { font-size: 11px; }
   .sb-name { font-size: 11px; }
   .sb-score { font-size: 18px; }
   #panel:not(.closed) { width: min(292px, calc(100% - 28px)); z-index: 3; }
   #panel.closed { top: auto; bottom: max(48px, calc(var(--guide-h, 0px) + 20px)); }
+  #app[data-control="match"] #panel.closed { top: max(14px, env(safe-area-inset-top)); bottom: auto; }
   #readout { gap: 12px; padding: 7px 12px; bottom: 96px; }
 }
