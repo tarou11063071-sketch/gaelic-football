@@ -1,0 +1,2162 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Gaelic Football - Phase 1（グラフィックとボール物理の基盤）</title>
+<link rel="icon" href="data:,">
+<style>
+:root {
+  --ink: #f3efe4;
+  --ink-dim: rgb(243 239 228 / 66%);
+  --glass: rgb(14 22 18 / 62%);
+  --edge: rgb(243 239 228 / 16%);
+  --edge-strong: rgb(243 239 228 / 34%);
+  --amber: #f39a2b;
+  --face: "Avenir Next", "Hiragino Sans", "Yu Gothic UI", "Noto Sans JP", "Segoe UI", system-ui, sans-serif;
+  --face-num: "Avenir Next Condensed", "Bahnschrift", "Roboto Condensed", "Arial Narrow", "Hiragino Sans", sans-serif;
+}
+* { box-sizing: border-box; }
+html, body { height: 100%; margin: 0; overflow: hidden; background: #0c1310; color: var(--ink); font-family: var(--face); }
+#app { position: fixed; inset: 0; user-select: none; -webkit-user-select: none; }
+#glCanvas, #fxCanvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+#fxCanvas { touch-action: none; cursor: crosshair; }
+#vignette { position: absolute; inset: 0; pointer-events: none; background: radial-gradient(ellipse at 50% 46%, transparent 52%, rgb(0 0 0 / 34%) 100%); }
+
+/* スコアボード */
+#scoreboard { position: absolute; top: max(14px, env(safe-area-inset-top)); left: max(14px, env(safe-area-inset-left)); display: flex; align-items: stretch; pointer-events: none; font-family: var(--face-num); background: var(--glass); border: 1px solid var(--edge); border-radius: 4px; overflow: hidden; backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); }
+.sb-team { display: grid; grid-template-columns: 5px auto auto; align-items: center; column-gap: 10px; padding-right: 14px; }
+.sb-team + .sb-team { border-left: 1px solid var(--edge); }
+.sb-team i { align-self: stretch; }
+.sb-name { font-size: 14px; letter-spacing: .03em; color: var(--ink-dim); padding: 9px 0; white-space: nowrap; }
+.sb-score { font-size: 23px; font-weight: 700; font-variant-numeric: tabular-nums; line-height: 1; white-space: nowrap; }
+.sb-score small { font-size: 13px; font-weight: 500; color: var(--ink-dim); margin-left: 5px; }
+
+/* 操作パネル */
+#panel { position: absolute; top: max(14px, env(safe-area-inset-top)); right: max(14px, env(safe-area-inset-right)); width: 292px; max-height: calc(100% - 28px); overflow-y: auto; scrollbar-width: thin; background: var(--glass); border: 1px solid var(--edge); border-radius: 6px; backdrop-filter: blur(14px) saturate(1.2); -webkit-backdrop-filter: blur(14px) saturate(1.2); }
+#panelToggle { display: flex; justify-content: space-between; align-items: center; width: 100%; padding: 11px 14px; background: none; border: 0; color: var(--ink); font: 600 13px var(--face); cursor: pointer; text-align: left; }
+#panelToggle::after { content: ""; width: 8px; height: 8px; border-right: 2px solid var(--ink-dim); border-bottom: 2px solid var(--ink-dim); transform: rotate(-135deg) translate(-2px, -2px); transition: transform .2s; }
+#panel.closed #panelToggle::after { transform: rotate(45deg) translate(-2px, -2px); }
+#panel.closed #panelBody { display: none; }
+#panel.closed { width: auto; }
+#panel.closed #panelToggle { gap: 14px; }
+#panelBody { padding: 2px 14px 14px; display: grid; gap: 13px; }
+.row { display: grid; gap: 6px; }
+.row > .lab { display: flex; justify-content: space-between; font-size: 12px; color: var(--ink-dim); }
+.row > .lab output { color: var(--ink); font-family: var(--face-num); font-size: 14px; font-variant-numeric: tabular-nums; }
+.seg { display: flex; border: 1px solid var(--edge-strong); border-radius: 4px; overflow: hidden; }
+.seg button { flex: 1 1 0; min-height: 32px; padding: 5px 4px; background: transparent; border: 0; border-left: 1px solid var(--edge); color: var(--ink); font: 500 13px var(--face); cursor: pointer; white-space: nowrap; }
+.seg button:first-child { border-left: 0; }
+.seg button:hover { background: rgb(243 239 228 / 10%); }
+.seg button[aria-pressed="true"] { background: var(--ink); color: #14201a; font-weight: 700; }
+.spots { display: grid; grid-template-columns: repeat(3, 1fr); gap: 5px; }
+.spots button, .wide-btn { min-height: 32px; padding: 5px 4px; background: rgb(243 239 228 / 7%); border: 1px solid var(--edge); border-radius: 4px; color: var(--ink); font: 500 12px var(--face); cursor: pointer; }
+.spots button:hover, .wide-btn:hover { background: rgb(243 239 228 / 16%); }
+.spots button.two { border-color: var(--amber); }
+button[aria-pressed="true"].wide-btn { background: var(--amber); color: #1b1205; font-weight: 700; }
+button:focus-visible, input:focus-visible { outline: 2px solid var(--amber); outline-offset: 1px; }
+input[type="range"] { width: 100%; height: 22px; margin: 0; accent-color: var(--amber); cursor: pointer; }
+.pair { display: grid; grid-template-columns: 1fr 1fr; gap: 5px; }
+
+/* 風向き */
+#windBox { position: absolute; left: max(14px, env(safe-area-inset-left)); top: 74px; display: flex; align-items: center; gap: 10px; padding: 7px 13px 7px 8px; background: var(--glass); border: 1px solid var(--edge); border-radius: 4px; pointer-events: none; backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); }
+#windBox svg { width: 46px; height: 46px; display: block; }
+#windBox b { display: block; font: 700 19px/1.1 var(--face-num); font-variant-numeric: tabular-nums; }
+#windBox span { font-size: 11px; color: var(--ink-dim); }
+#windBox.strong b { color: var(--amber); }
+
+/* 判定表示 */
+#banner { position: absolute; left: var(--cx, 50%); bottom: 52px; transform: translate(-50%, 14px); display: grid; grid-template-columns: 14px auto; column-gap: 16px; align-items: center; padding: 13px 26px 13px 0; background: rgb(10 16 13 / 80%); border-radius: 3px; overflow: hidden; opacity: 0; pointer-events: none; transition: opacity .25s, transform .35s cubic-bezier(.2,.8,.2,1); }
+#banner.show { opacity: 1; transform: translate(-50%, 0); }
+#banner i { align-self: stretch; margin: -13px 0; background: var(--flag, #fff); }
+#banner strong { display: block; font: 700 clamp(22px, 3.4vw, 36px)/1.1 var(--face-num); letter-spacing: .01em; white-space: nowrap; }
+#banner em { display: block; margin-top: 4px; font: 400 13px var(--face); color: var(--ink-dim); }
+
+#readout { position: absolute; left: var(--cx, 50%); bottom: 58px; transform: translateX(-50%); display: none; gap: 20px; padding: 8px 18px; background: var(--glass); border: 1px solid var(--edge); border-radius: 4px; pointer-events: none; white-space: nowrap; }
+#readout.show { display: flex; }
+#readout div { font-size: 11px; color: var(--ink-dim); }
+#readout b { display: block; font: 700 18px/1.2 var(--face-num); color: var(--ink); font-variant-numeric: tabular-nums; }
+#readout .zone.two b { color: var(--amber); }
+#hint { position: absolute; left: max(14px, env(safe-area-inset-left)); right: 14px; bottom: max(14px, env(safe-area-inset-bottom)); margin: 0; font-size: 12px; line-height: 1.6; color: var(--ink); text-shadow: 0 1px 3px rgb(0 0 0 / 75%); pointer-events: none; }
+#hint kbd { font: 600 11px var(--face); padding: 1px 6px; margin-right: 3px; background: rgb(10 16 13 / 60%); border: 1px solid var(--edge-strong); border-radius: 3px; }
+#hint span { margin-right: 14px; display: inline-block; }
+
+#loading { position: absolute; inset: 0; display: grid; place-content: center; justify-items: center; gap: 14px; background: #0c1310; text-align: center; padding: 24px; transition: opacity .6s; }
+#loading.done { opacity: 0; pointer-events: none; }
+#loading h1 { margin: 0; font: 700 28px var(--face); }
+#loading p { margin: 0; color: var(--ink-dim); font-size: 14px; line-height: 1.7; max-width: 34em; }
+#bar { width: 260px; height: 3px; background: var(--edge); }
+#bar div { width: 0; height: 100%; background: var(--amber); transition: width .15s; }
+
+@media (hover: none), (max-width: 760px) { #hint .pc { display: none; } }
+@media (max-width: 760px) {
+  #hint { font-size: 11px; }
+  .sb-name { font-size: 11px; }
+  .sb-score { font-size: 18px; }
+  #panel:not(.closed) { width: min(292px, calc(100% - 28px)); z-index: 3; }
+  #panel.closed { top: auto; bottom: 48px; }
+  #readout { gap: 12px; padding: 7px 12px; bottom: 96px; }
+}
+</style>
+</head>
+<body>
+<div id="app">
+  <canvas id="glCanvas" aria-hidden="true"></canvas>
+  <canvas id="fxCanvas" aria-label="ゲーリックフットボールのピッチ。ドラッグして離すとボールを蹴ります"></canvas>
+  <div id="vignette"></div>
+
+  <div id="scoreboard" aria-live="polite">
+    <div class="sb-team"><i style="background:#3f8fd6"></i><span class="sb-name">右ゴールへ攻撃</span><span class="sb-score" id="scoreR">0-00<small>(0)</small></span></div>
+    <div class="sb-team"><i style="background:#d9a52a"></i><span class="sb-name">左ゴールへ攻撃</span><span class="sb-score" id="scoreL">0-00<small>(0)</small></span></div>
+  </div>
+
+  <div id="windBox">
+    <svg viewBox="-24 -24 48 48" aria-hidden="true">
+      <circle r="21" fill="none" stroke="currentColor" stroke-opacity=".3"/>
+      <g id="windArrow"><path d="M-14 0H9M3 -7L11 0L3 7" fill="none" stroke="currentColor" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round"/></g>
+    </svg>
+    <div><b id="windSpeed">0.0 m/s</b><span id="windLabel">風（画面基準の向き）</span></div>
+  </div>
+
+  <aside id="panel" aria-label="テスト用コントロール">
+    <button id="panelToggle" type="button" aria-expanded="true" aria-controls="panelBody">テスト用コントロール</button>
+    <div id="panelBody">
+      <div class="row"><div class="lab">時間帯</div>
+        <div class="seg" data-group="time">
+          <button type="button" data-v="day">昼</button><button type="button" data-v="dusk">夕方</button><button type="button" data-v="night">ナイター</button>
+        </div></div>
+      <div class="row"><div class="lab">天候</div>
+        <div class="seg" data-group="weather">
+          <button type="button" data-v="clear">晴れ</button><button type="button" data-v="rain">雨</button><button type="button" data-v="fog">霧</button><button type="button" data-v="wind">強風</button>
+        </div></div>
+      <div class="row"><div class="lab"><span>風向き</span><output id="windDirOut">0°</output></div>
+        <input id="windDir" type="range" min="0" max="355" step="5" aria-label="風向き"></div>
+      <div class="row"><div class="lab">カメラ</div>
+        <div class="seg" data-group="camera">
+          <button type="button" data-v="broadcast">ブロードキャスト</button><button type="button" data-v="overview">全体ビュー</button>
+        </div></div>
+      <div class="row"><div class="lab"><span>弾道の高さ（ホイールでも変更）</span><output id="loftOut">38°</output></div>
+        <input id="loft" type="range" min="2" max="70" step="1" aria-label="弾道の高さ"></div>
+      <div class="row"><div class="lab"><span>カーブ（スピン）</span><output id="curveOut">なし</output></div>
+        <input id="curve" type="range" min="-100" max="100" step="5" aria-label="カーブ"></div>
+      <div class="row"><div class="lab">ボールの位置</div>
+        <div class="spots" id="spots">
+          <button type="button" data-d="13" data-a="0">正面 13m</button>
+          <button type="button" data-d="35" data-a="0">アーク内 35m</button>
+          <button type="button" data-d="42" data-a="0" class="two">アーク外 42m</button>
+          <button type="button" data-d="30" data-a="48">斜め 30m</button>
+          <button type="button" data-d="44" data-a="36" class="two">斜め 44m</button>
+          <button type="button" data-d="70" data-a="0">センター</button>
+        </div></div>
+      <div class="pair">
+        <button class="wide-btn" type="button" id="btnSide">狙うゴール：右</button>
+        <button class="wide-btn" type="button" id="btnPlace" aria-pressed="false">タップで置く</button>
+        <button class="wide-btn" type="button" id="btnPreview" aria-pressed="true">弾道予測 表示</button>
+        <button class="wide-btn" type="button" id="btnReset">やり直す（R）</button>
+      </div>
+    </div>
+  </aside>
+
+  <div id="readout">
+    <div>初速<b id="roPower">0</b></div><div>角度<b id="roLoft">0</b></div><div>ゴールまで<b id="roDist">0</b></div><div class="zone" id="roZone">成功時<b>1点</b></div>
+  </div>
+  <div id="banner" role="status"><i></i><div><strong></strong><em></em></div></div>
+  <p id="hint"><span><kbd>ドラッグして離す</kbd>引いた方向の反対へキック</span><span class="pc"><kbd>ホイール</kbd>弾道の高さ</span><span class="pc"><kbd>右クリック</kbd>ボールを置く</span><span class="pc"><kbd>R</kbd>やり直す</span><span class="pc"><kbd>C</kbd>カメラ</span></p>
+
+  <div id="loading"><h1>Gaelic Football</h1><div id="bar"><div></div></div><p id="loadMsg">芝を生成しています</p></div>
+</div>
+
+<script>
+'use strict';
+/* =====================================================================
+   目次
+     1. CONFIG / 数学ヘルパー
+     2. TextureFactory      芝・観客・広告などをオフスクリーンCanvasで生成
+     3. LightingSystem      時間帯と天候を合成した光の状態
+     4. WeatherSystem       風・雨・霧
+     5. Camera              ブロードキャスト / 全体ビュー
+     6. PitchRenderer       空・芝・白線・スタジアム (WebGL2)
+     7. Brush               2.5D 描画の共通部品
+     8. BallPhysics / BallRenderer
+     9. NetCloth / Goal
+    10. HumanFigure / Umpire / CornerFlag
+    11. ParticleSystem
+    12. ScoreJudge
+    13. KickController
+    14. UIPanel
+    15. GameEngine
+   座標系: x = ピッチの長辺, y = 短辺 (奥が+), z = 高さ。単位は m と秒。
+   ===================================================================== */
+
+/* ---------------------------------------------------------------------
+   1. CONFIG / 数学ヘルパー
+   --------------------------------------------------------------------- */
+const CONFIG = {
+  pitch: {
+    length: 140, width: 86, hx: 70, hy: 43, lineWidth: 0.10,
+    smallRect: { depth: 4.5, width: 14 },
+    largeRect: { depth: 13, width: 19 },
+    penaltySpot: 11, dRadius: 13, arcRadius: 40,
+    turfHX: 84, turfHY: 52.5,              // 芝テクスチャが覆う範囲 (中心からの距離)
+    boardX: 77.5, boardY: 47.5, boardH: 0.95,
+    wallX: 81, wallY: 51
+  },
+  goal: { width: 6.5, bar: 2.5, postHeight: 10.5, postR: 0.06, barR: 0.055, netTop: 1.0, netBottom: 2.2 },
+  ball: { r: 0.11, mass: 0.49, visual: 1.55, minPx: 5.5 },
+  physics: {
+    step: 1 / 240, g: 9.81, rho: 1.225,
+    dry: { e: 0.64, mu: 0.55, roll: 0.105 },
+    wet: { e: 0.46, mu: 0.30, roll: 0.085 }
+  },
+  kick: { min: 6, max: 32, sideSpin: 62, backSpin: 26 },
+  stand: { near: 36, far: 39, left: 11, right: 39 },
+  floods: [[-101, 80, 49], [112, 82, 53], [-101, -80, 49], [112, -82, 53]]
+};
+
+const clamp = (v, a, b) => v < a ? a : v > b ? b : v;
+const lerp = (a, b, t) => a + (b - a) * t;
+const smooth = (a, b, v) => { const t = clamp((v - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
+const TAU = Math.PI * 2;
+const $ = id => document.getElementById(id);
+const lum = c => c[0] * 0.2126 + c[1] * 0.7152 + c[2] * 0.0722;
+const mix3 = (a, b, t) => [lerp(a[0], b[0], t), lerp(a[1], b[1], t), lerp(a[2], b[2], t)];
+const scale3 = (a, s) => [a[0] * s, a[1] * s, a[2] * s];
+const norm3 = a => { const l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, a[1] / l, a[2] / l]; };
+const cross3 = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+const dot3 = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+
+/** 再現性のある乱数。見た目が毎回同じになる */
+function makeRng(seed) {
+  let s = seed >>> 0;
+  return () => {
+    s = (s + 0x6D2B79F5) >>> 0;
+    let t = Math.imul(s ^ (s >>> 15), 1 | s);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+/** 臨界減衰ばね。行き過ぎずに目標へ滑らかに寄せる */
+function spring(o, key, target, omega, dt) {
+  const vk = key + 'V', x = o[key] - target, v = o[vk] || 0, e = Math.exp(-omega * dt), tmp = (v + omega * x) * dt;
+  o[key] = target + (x + tmp) * e;
+  o[vk] = (v - omega * tmp) * e;
+}
+function makeCanvas(w, h) { const c = document.createElement('canvas'); c.width = w; c.height = h; return c; }
+const nextFrame = () => new Promise(r => setTimeout(r, 0));
+
+/* ---------------------------------------------------------------------
+   2. TextureFactory
+   --------------------------------------------------------------------- */
+class TextureFactory {
+  /** 上下左右がつながる fbm ノイズ場 (0..1) */
+  static field(size, base, octaves, seed) {
+    const out = new Float32Array(size * size), rnd = makeRng(seed);
+    let amp = 1, sum = 0, n = base;
+    for (let o = 0; o < octaves && n <= size; o++, n *= 2, amp *= 0.55) {
+      const g = new Float32Array(n * n);
+      for (let i = 0; i < g.length; i++) g[i] = rnd();
+      const k = n / size;
+      for (let y = 0; y < size; y++) {
+        const fy = y * k, y0 = fy | 0, ty = fy - y0, sy = ty * ty * (3 - 2 * ty), r0 = y0 * n, r1 = ((y0 + 1) % n) * n;
+        for (let x = 0; x < size; x++) {
+          const fx = x * k, x0 = fx | 0, tx = fx - x0, sx = tx * tx * (3 - 2 * tx), x1 = (x0 + 1) % n;
+          const a = g[r0 + x0] + (g[r0 + x1] - g[r0 + x0]) * sx, b = g[r1 + x0] + (g[r1 + x1] - g[r1 + x0]) * sx;
+          out[y * size + x] += (a + (b - a) * sy) * amp;
+        }
+      }
+      sum += amp;
+    }
+    let lo = 1e9, hi = -1e9;
+    for (const v of out) { if (v < lo) lo = v; if (v > hi) hi = v; }
+    for (let i = 0; i < out.length; i++) out[i] = (out[i] - lo) / (hi - lo);
+    return out;
+  }
+
+  /** 土が出るほど踏まれた場所の強さ (0..1)。左右対称 */
+  static wear(x, y) {
+    const ax = Math.abs(x), ay = Math.abs(y);
+    const blob = (cx, cy, rx, ry, s) => { const dx = (ax - cx) / rx, dy = (y - cy) / ry, d = dx * dx + dy * dy; return d > 6 ? 0 : s * Math.exp(-d * 1.15); };
+    let w = 0;
+    if (ax > 40) {
+      w = Math.max(w, blob(69.2, 0, 3.2, 3.6, 1.0));     // ゴール前
+      w = Math.max(w, blob(66.2, 0, 3.4, 5.4, 0.62));    // スモールレクタングル
+      w = Math.max(w, blob(59, 0, 0.9, 0.9, 0.72));      // ペナルティスポット
+      w = Math.max(w, blob(50, 0, 1.5, 2.6, 0.74));      // キックアウト地点 (20mライン)
+      w = Math.max(w, blob(48.2, 0, 2.0, 4.2, 0.42));
+      w = Math.max(w, blob(71.6, 5.4, 0.8, 1.0, 0.62), blob(71.6, -5.4, 0.8, 1.0, 0.62)); // アンパイアの立ち位置
+    }
+    w = Math.max(w, blob(0, 0, 3.0, 3.4, 0.58));         // スローイン
+    if (ay > 42) {
+      const track = Math.exp(-Math.pow((ay - 44.5) / 0.55, 2)) * 0.46;           // 線審の通り道
+      w = Math.max(w, track * smooth(76, 66, ax));
+      if (y > 0) w = Math.max(w, blob(17, 44.8, 5.5, 0.9, 0.66));                // ベンチ前
+    }
+    return w;
+  }
+
+  /** 芝の色と、摩耗・水たまりマスクを生成する */
+  static async turf(onProgress) {
+    const P = CONFIG.pitch, W = 3072, H = 1920, MW = 1024, MH = 640;
+    const color = makeCanvas(W, H), mask = makeCanvas(MW, MH);
+    const cc = color.getContext('2d'), mc = mask.getContext('2d');
+    const S = 512, A = this.field(S, 4, 7, 11), B = this.field(S, 8, 6, 29);
+    const samp = (F, u, v) => {
+      u = (u - Math.floor(u)) * S; v = (v - Math.floor(v)) * S;
+      const x0 = u | 0, y0 = v | 0, tx = u - x0, ty = v - y0, x1 = (x0 + 1) & 511, r0 = (y0 & 511) * S, r1 = ((y0 + 1) & 511) * S, xx = x0 & 511;
+      const a = F[r0 + xx] + (F[r0 + x1] - F[r0 + xx]) * tx, b = F[r1 + xx] + (F[r1 + x1] - F[r1 + xx]) * tx;
+      return a + (b - a) * ty;
+    };
+    const band = 64;
+    let seed = 1234567;
+    for (let y0 = 0; y0 < H; y0 += band) {
+      const img = cc.createImageData(W, band), d = img.data;
+      for (let j = 0; j < band; j++) {
+        const y = P.turfHY - (y0 + j + 0.5) / H * P.turfHY * 2, ay = Math.abs(y);
+        for (let i = 0; i < W; i++) {
+          const x = (i + 0.5) / W * P.turfHX * 2 - P.turfHX, ax = Math.abs(x), o = (j * W + i) * 4;
+          const big = samp(A, x / 88, y / 88) - 0.5, mid = samp(B, x / 26 + 0.37, y / 26) - 0.5, small = samp(A, x / 7.3, y / 7.3 + 0.61) - 0.5;
+          seed = (Math.imul(seed, 1664525) + 1013904223) | 0;
+          const fine = (seed >>> 16) / 65536 - 0.5;
+          // 芝の刈り目。長辺方向の帯が主、短辺方向の帯が従
+          const wob = mid * 0.35;
+          const inField = smooth(74.5, 73.2, ax) * smooth(46.4, 45.4, ay);
+          const s1 = Math.tanh(Math.sin(Math.PI * (x + wob) / 7) * 7), s2 = Math.tanh(Math.sin(Math.PI * (y + wob) / (P.width / 12)) * 7);
+          const stripes = (s1 * 0.125 + s2 * 0.045) * inField - (1 - inField) * 0.07;
+          const l = 1 + stripes + big * 0.15 + mid * 0.12 + small * 0.22 + fine * 0.20;
+          const dry = clamp((samp(B, x / 47, y / 47 + 0.2) - 0.45) * 0.9 + small * 0.6, 0, 1) * 0.55;
+          let r = 76 * l + dry * 26, g = 104 * l + dry * 10, b = 44 * l + dry * 4;
+          const w = this.wear(x, y);
+          if (w > 0.02) {                         // 弱った芝は黄色くなる。完全な土はシェーダー側で芝丈と比べて出す
+            const k = clamp(w * 1.15 + small * 0.5, 0, 1) * 0.72;
+            r = lerp(r, 128 * (1 + small * 0.4), k); g = lerp(g, 116 * (1 + small * 0.4), k); b = lerp(b, 62, k);
+          }
+          d[o] = r; d[o + 1] = g; d[o + 2] = b; d[o + 3] = 255;
+        }
+      }
+      cc.putImageData(img, 0, y0);
+      if ((y0 / band) % 4 === 3) { onProgress(y0 / H); await nextFrame(); }
+    }
+    const mi = mc.createImageData(MW, MH), m = mi.data;
+    for (let j = 0; j < MH; j++) for (let i = 0; i < MW; i++) {
+      const x = (i + 0.5) / MW * P.turfHX * 2 - P.turfHX, y = P.turfHY - (j + 0.5) / MH * P.turfHY * 2, o = (j * MW + i) * 4;
+      const n = samp(A, x / 9, y / 9), w = this.wear(x, y);
+      m[o] = clamp(w * (0.72 + n * 0.56), 0, 1) * 255;                               // R: 摩耗
+      m[o + 1] = clamp(samp(B, x / 38 + 0.5, y / 38) * 0.8 + n * 0.2 + w * 0.22, 0, 1) * 255; // G: 水のたまりやすさ
+      m[o + 2] = n * 255; m[o + 3] = 255;
+    }
+    mc.putImageData(mi, 0, 0);
+    return { color, mask };
+  }
+
+  /** 真上から見た葉のタイル。R = 葉の高さ, G = 色味のばらつき */
+  static blades() {
+    const S = 1024, c = makeCanvas(S, S), g = c.getContext('2d'), rnd = makeRng(77);
+    g.fillStyle = 'rgb(18,110,0)'; g.fillRect(0, 0, S, S);
+    const N = 46000, clump = this.field(256, 8, 4, 5);
+    g.lineCap = 'round';
+    for (let i = 0; i < N; i++) {
+      const layer = i / N, x = rnd() * S, y = rnd() * S, a = rnd() * TAU, len = 5 + rnd() * 11;
+      const cl = clump[((y / 4) | 0) * 256 + ((x / 4) | 0)];
+      const h = clamp((0.16 + layer * 0.66 + (rnd() - 0.5) * 0.22) * (0.62 + cl * 0.66), 0, 1);
+      g.strokeStyle = `rgb(${(h * 255) | 0},${(rnd() * 255) | 0},0)`;
+      g.lineWidth = 1.1 + rnd() * 1.3;
+      const dx = Math.cos(a) * len, dy = Math.sin(a) * len;
+      g.beginPath();
+      for (const ox of x < 18 ? [0, S] : x > S - 18 ? [0, -S] : [0]) for (const oy of y < 18 ? [0, S] : y > S - 18 ? [0, -S] : [0]) {
+        g.moveTo(x + ox, y + oy); g.lineTo(x + ox + dx, y + oy + dy);
+      }
+      g.stroke();
+    }
+    return c;
+  }
+
+  /** シェーダー用の汎用ノイズ (RGBA8 の生データ) */
+  static noise() {
+    const S = 256, a = this.field(S, 4, 6, 3), b = this.field(S, 8, 5, 91), rnd = makeRng(8), d = new Uint8Array(S * S * 4);
+    for (let i = 0; i < S * S; i++) { d[i * 4] = a[i] * 255; d[i * 4 + 1] = b[i] * 255; d[i * 4 + 2] = rnd() * 255; d[i * 4 + 3] = rnd() * 255; }
+    return { size: S, data: d };
+  }
+
+  /**
+   * 観客の切り抜き (背景は透明)。横 96 人 = 48m, 縦 8 列ぶん。
+   * スタンドの段ごとに 1 枚ずつ立てて並べるので、どの角度から見ても人がまっすぐ立って見える。
+   */
+  static crowd(seed, colors) {
+    const COLS = 96, ROWS = 8, cw = 42, ch = 128, W = COLS * cw, H = ROWS * ch;
+    const c = makeCanvas(W, H), g = c.getContext('2d'), rnd = makeRng(seed);
+    const plain = ['#262b32', '#3b434b', '#59616a', '#84888b', '#1f2a3b', '#4a3a31', '#6d2f2c', '#b8b2a4', '#2e4a38', '#c9c6bd', '#35506e', '#15181c', '#7a6a55'];
+    const skins = ['#e3b796', '#d9a582', '#efc9ab', '#c98f6b', '#8a5a3c', '#f0cdb2'], hairs = ['#2a1d15', '#4b3221', '#7a5532', '#15120f', '#a9793f', '#8f8b86', '#6b2f17'];
+    const pick = a => a[(rnd() * a.length) | 0];
+    for (let r = 0; r < ROWS; r++) for (let k = 0; k < COLS; k++) {
+      if (k % 24 >= 22) continue;                        // 階段の通路
+      const base = (r + 1) * ch, x = (k + 0.5) * cw;
+      if (rnd() < 0.06) { g.fillStyle = '#24425f'; g.fillRect(x - 17, base - 58, 34, 50); g.fillStyle = 'rgba(255,255,255,.14)'; g.fillRect(x - 17, base - 58, 34, 4); continue; }
+      const cx = x + (rnd() - 0.5) * 8, sc = 0.90 + rnd() * 0.16, stand = rnd() < 0.10 ? 10 : 0, hy = base - 92 * sc - stand, body = rnd() < 0.36 ? pick(colors) : pick(plain), skin = pick(skins);
+      const torso = () => { g.beginPath(); g.moveTo(cx - 20, base); g.lineTo(cx - 20, hy + 34); g.quadraticCurveTo(cx - 18, hy + 20, cx - 5, hy + 17); g.lineTo(cx + 5, hy + 17); g.quadraticCurveTo(cx + 18, hy + 20, cx + 20, hy + 34); g.lineTo(cx + 20, base); g.fill(); };
+      const cheer = rnd() < 0.12;
+      if (cheer) { g.strokeStyle = body; g.lineWidth = 8; g.lineCap = 'round'; g.beginPath(); g.moveTo(cx - 14, hy + 26); g.lineTo(cx - 18, hy - 2); g.moveTo(cx + 14, hy + 26); g.lineTo(cx + 18, hy - 2); g.stroke(); g.fillStyle = skin; for (const q of [-18, 18]) { g.beginPath(); g.arc(cx + q, hy - 7, 4.5, 0, TAU); g.fill(); } }
+      g.fillStyle = body; torso();
+      const sh = g.createLinearGradient(cx - 18, hy + 14, cx + 14, base); sh.addColorStop(0, 'rgba(255,255,255,.14)'); sh.addColorStop(0.4, 'rgba(0,0,0,.06)'); sh.addColorStop(1, 'rgba(0,0,0,.66)'); g.fillStyle = sh; torso();
+      g.strokeStyle = 'rgba(0,0,0,.30)'; g.lineWidth = 2; g.beginPath(); g.moveTo(cx - 12, hy + 34); g.lineTo(cx - 13, base - 14); g.moveTo(cx + 12, hy + 34); g.lineTo(cx + 13, base - 14); g.stroke();
+      if (rnd() < 0.4) { g.strokeStyle = 'rgba(255,255,255,.28)'; g.beginPath(); g.moveTo(cx, hy + 20); g.lineTo(cx, base - 20); g.stroke(); }
+      g.fillStyle = skin; g.fillRect(cx - 4, hy + 10, 8, 9);
+      g.beginPath(); g.ellipse(cx, hy + 3, 9.6, 12, 0, 0, TAU); g.fill();
+      g.fillStyle = 'rgba(0,0,0,.17)'; g.beginPath(); g.ellipse(cx + 4, hy + 5, 5.4, 10, 0, 0, TAU); g.fill();
+      g.fillStyle = 'rgba(30,18,12,.55)'; g.fillRect(cx - 5.4, hy + 1, 3, 2); g.fillRect(cx + 2.4, hy + 1, 3, 2);
+      g.fillStyle = rnd() < 0.22 ? pick(colors) : pick(hairs); g.beginPath(); g.ellipse(cx, hy - 1, 10.6, 11, 0, Math.PI, TAU); g.fill();
+      if (rnd() < 0.10) { g.fillStyle = pick(colors); g.fillRect(cx - 12, hy + 13, 24, 7); }
+      if (rnd() < 0.012) { g.strokeStyle = '#cfc8b8'; g.lineWidth = 2; g.beginPath(); g.moveTo(cx + 17, base - 50); g.lineTo(cx + 17, base - 126); g.stroke(); g.fillStyle = colors[0]; g.fillRect(cx + 17, base - 126, 40, 13); g.fillStyle = colors[1]; g.fillRect(cx + 17, base - 113, 40, 13); }
+    }
+    return c;
+  }
+
+  /** 段床。暗い座席の列と、明るいコンクリートの階段 (横 12m x 縦 4 段) */
+  static terrace() {
+    const c = makeCanvas(512, 128), g = c.getContext('2d');
+    g.fillStyle = '#202425'; g.fillRect(0, 0, 512, 128);
+    for (let r = 0; r < 4; r++) { g.fillStyle = '#2f3436'; g.fillRect(0, r * 32, 512, 5); g.fillStyle = r % 2 ? '#74766f' : '#6a6c66'; g.fillRect(470, r * 32, 42, 32); g.fillStyle = 'rgba(0,0,0,.4)'; g.fillRect(470, r * 32 + 15, 42, 3); }
+    return c;
+  }
+
+  /** 広告ボード。社名はすべて架空 */
+  static boards() {
+    const ads = [
+      ['ATLANTIC AIR', '#0e3a5f', '#ffffff'], ['SHAMROCK DAIRY', '#f4f1e6', '#11613a'], ['CLIFFSIDE TEA', '#7c1f22', '#fbe9c7'],
+      ['EMERALD BANK', '#0b5a43', '#f6f4ea'], ['CRAIC FM 98.4', '#f2b01e', '#1c1a17'], ['BOGLAND OATS', '#efe2c2', '#5a3316'],
+      ['LIFFEY TYRES', '#17181a', '#ffd23c'], ['HURLEY & SONS', '#c94f1c', '#fff6e6']
+    ];
+    const w = 512, h = 64, c = makeCanvas(w * ads.length, h), g = c.getContext('2d');
+    ads.forEach(([t, bg, fg], i) => {
+      g.fillStyle = bg; g.fillRect(i * w, 0, w, h);
+      g.fillStyle = fg; g.globalAlpha = 0.16; g.beginPath(); g.moveTo(i * w + 380, h); g.lineTo(i * w + 430, 0); g.lineTo(i * w + 512, 0); g.lineTo(i * w + 512, h); g.fill(); g.globalAlpha = 1;
+      g.font = `800 42px "Avenir Next Condensed", "Arial Narrow", "Helvetica Neue", Arial, sans-serif`;
+      g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(t, i * w + w / 2, h / 2 + 3, w - 44);
+      g.fillStyle = 'rgba(0,0,0,.55)'; g.fillRect(i * w, 0, 3, h); g.fillRect(i * w, h - 3, w, 3);
+    });
+    return c;
+  }
+
+  /** コンコースとガラス張りの部屋 */
+  static facade() {
+    const c = makeCanvas(1024, 128), g = c.getContext('2d'), rnd = makeRng(41);
+    g.fillStyle = '#4b5050'; g.fillRect(0, 0, 1024, 128);
+    for (let i = 0; i < 16; i++) {
+      const x = i * 64;
+      const gr = g.createLinearGradient(0, 26, 0, 96); gr.addColorStop(0, rnd() < 0.7 ? '#e7cf98' : '#4c5a62'); gr.addColorStop(1, '#5d5340');
+      g.fillStyle = gr; g.fillRect(x + 4, 26, 56, 66);
+      g.fillStyle = 'rgba(20,24,26,.75)';
+      for (let k = 0; k < 3; k++) if (rnd() < 0.7) { const px = x + 10 + rnd() * 42; g.fillRect(px, 62, 8, 30); g.beginPath(); g.arc(px + 4, 58, 4, 0, TAU); g.fill(); }
+      g.fillStyle = '#2b2f30'; g.fillRect(x, 20, 4, 76);
+    }
+    g.fillStyle = '#c9ccc8'; g.fillRect(0, 96, 1024, 10); g.fillStyle = '#2a2d2d'; g.fillRect(0, 106, 1024, 22);
+    return c;
+  }
+
+  /** 照明塔のランプ面 */
+  static lamps() {
+    const c = makeCanvas(256, 192), g = c.getContext('2d');
+    g.fillStyle = '#23272a'; g.fillRect(0, 0, 256, 192);
+    for (let y = 0; y < 6; y++) for (let x = 0; x < 8; x++) {
+      const cx = 16 + x * 32, cy = 16 + y * 32, r = g.createRadialGradient(cx, cy, 1, cx, cy, 14);
+      r.addColorStop(0, '#ffffff'); r.addColorStop(0.7, '#e9f0f7'); r.addColorStop(1, '#8b959c');
+      g.fillStyle = r; g.beginPath(); g.arc(cx, cy, 13.5, 0, TAU); g.fill();
+    }
+    return c;
+  }
+
+  /** ベンチに座る控え選手とスタッフ (背景は透明) */
+  static bench(seed, bib) {
+    const c = makeCanvas(1024, 160), g = c.getContext('2d'), rnd = makeRng(seed);
+    for (let i = 0; i < 12; i++) {
+      const x = 44 + i * 85 + (rnd() - 0.5) * 12, top = 34 + rnd() * 10, staff = i > 9;
+      g.fillStyle = staff ? '#1d232b' : bib;
+      g.beginPath(); g.moveTo(x - 25, 112); g.lineTo(x - 24, top + 38); g.quadraticCurveTo(x - 20, top + 24, x, top + 24); g.quadraticCurveTo(x + 20, top + 24, x + 24, top + 38); g.lineTo(x + 25, 112); g.fill();
+      g.fillStyle = 'rgba(0,0,0,.18)'; g.fillRect(x + 6, top + 28, 17, 80);
+      g.fillStyle = staff ? '#1d232b' : '#f1efe8'; g.fillRect(x - 24, 96, 21, 30); g.fillRect(x + 3, 96, 21, 30);
+      g.fillStyle = staff ? '#14181d' : '#d8a480'; g.fillRect(x - 21, 118, 14, 28); g.fillRect(x + 7, 118, 14, 28);
+      g.fillStyle = '#111'; g.fillRect(x - 23, 144, 19, 9); g.fillRect(x + 6, 144, 19, 9);
+      g.fillStyle = '#deb08e'; g.beginPath(); g.ellipse(x, top + 10, 11.5, 14, 0, 0, TAU); g.fill();
+      g.fillStyle = ['#2a1d15', '#5b3b22', '#17130f', '#99622d'][(rnd() * 4) | 0]; g.beginPath(); g.ellipse(x, top + 4, 12.5, 10, 0, Math.PI, TAU); g.fill();
+    }
+    return c;
+  }
+
+  /** 霧の流れるもや (2D レイヤー用) */
+  static mist() {
+    const S = 256, f = this.field(S, 2, 5, 63), c = makeCanvas(S, S), g = c.getContext('2d'), img = g.createImageData(S, S);
+    for (let i = 0; i < S * S; i++) { const v = smooth(0.42, 0.95, f[i]); img.data[i * 4] = img.data[i * 4 + 1] = img.data[i * 4 + 2] = 255; img.data[i * 4 + 3] = v * 255; }
+    g.putImageData(img, 0, 0);
+    return c;
+  }
+}
+
+/* ---------------------------------------------------------------------
+   3. LightingSystem  (色はすべてリニア値)
+   --------------------------------------------------------------------- */
+const TIME_PRESETS = {
+  day:   { sunDir: [-0.46, -0.50, 0.74], sunCol: [3.05, 2.86, 2.50], amb: [0.42, 0.52, 0.68], skyTop: [0.10, 0.29, 0.80], skyHor: [0.70, 0.93, 1.20], night: 0, lamps: 0.0, exposure: 0.66, inner: 0.25, haze: [0.52, 0.70, 0.90] },
+  dusk:  { sunDir: [-0.95, 0.20, 0.265], sunCol: [3.75, 2.25, 1.18], amb: [0.37, 0.36, 0.47], skyTop: [0.095, 0.135, 0.34], skyHor: [1.20, 0.62, 0.32], night: 0, lamps: 0.35, exposure: 0.74, inner: 0.7, haze: [0.56, 0.40, 0.42] },
+  night: { sunDir: [-0.30, 0.40, 0.85], sunCol: [0.0, 0.0, 0.0], amb: [0.075, 0.09, 0.125], skyTop: [0.0035, 0.006, 0.018], skyHor: [0.020, 0.028, 0.052], night: 1, lamps: 1.0, exposure: 0.70, inner: 1.0, haze: [0.012, 0.018, 0.034] }
+};
+const WEATHER_PRESETS = {
+  clear: { overcast: 0.0, wet: 0, rain: 0, fog: 0.0005, cloud: 0.34, wind: 2.2, label: '晴れ' },
+  rain:  { overcast: 0.88, wet: 1, rain: 1, fog: 0.0032, cloud: 1.0, wind: 5.0, label: '雨' },
+  fog:   { overcast: 0.80, wet: 0.35, rain: 0, fog: 0.0066, cloud: 0.9, wind: 1.0, label: '霧' },
+  wind:  { overcast: 0.10, wet: 0, rain: 0, fog: 0.0006, cloud: 0.60, wind: 14.0, label: '強風' }
+};
+
+class LightingSystem {
+  constructor() { this.time = 'day'; this.cur = this.target('day', WEATHER_PRESETS.clear); this.f = {}; this.derive(); }
+
+  /** 時間帯に天候を重ねた目標値 */
+  target(time, w) {
+    const t = TIME_PRESETS[time], o = w.overcast, day = 1 - t.night;
+    const grey = lum(t.skyHor) * 0.55 + lum(t.skyTop) * 0.25, tint = mix3([0.90, 0.97, 1.06], scale3(t.skyHor, 1 / Math.max(lum(t.skyHor), 1e-3)), 0.22);
+    const greySky = scale3(tint, grey);
+    const skyHor = mix3(t.skyHor, scale3(greySky, 1.15), o), skyTop = mix3(t.skyTop, scale3(greySky, 0.78), o);
+    let fog = mix3(t.haze, scale3([0.93, 0.98, 1.04], lum(skyHor)), 0.85 * o);
+    if (t.night) fog = mix3(fog, [0.105, 0.120, 0.138], w.overcast);
+    return {
+      sunDir: norm3(t.sunDir), sunCol: scale3(t.sunCol, 1 - o * 0.93), amb: mix3(t.amb, scale3(tint, lum(t.amb) * (day ? 1.55 : 1.25)), o),
+      skyTop, skyHor, fogCol: fog, night: t.night, lamps: Math.max(t.lamps, day ? o * 0.45 : 1), exposure: t.exposure, inner: t.inner, overcast: o, cloud: w.cloud, fogDen: w.fog
+    };
+  }
+
+  update(dt, weatherSys, instant) {
+    const T = this.target(this.time, weatherSys.preset), k = instant ? 1 : 1 - Math.exp(-dt * 2.6), c = this.cur;
+    for (const key in T) c[key] = Array.isArray(T[key]) ? mix3(c[key], T[key], k) : lerp(c[key], T[key], k);
+    c.sunDir = norm3(c.sunDir);
+    this.derive();
+  }
+
+  derive() {
+    const c = this.cur, sunL = lum(c.sunCol) * c.sunDir[2], ambL = lum(c.amb);
+    this.sunShadow = clamp(sunL / (sunL + ambL), 0, 1) * 0.96;      // 直射光が地面の明るさに占める割合 = 影の濃さ
+    this.floodShadow = c.night * 0.26 * (1 - c.overcast * 0.35);
+  }
+
+  /** スタンドが落とす影。1 = 日なた, 0 = 日陰 (シェーダー側 sunVis と同じ式) */
+  sunVisible(x, y) {
+    const S = this.cur.sunDir, W = CONFIG.stand;
+    const tx = Math.abs(S[0]) < 1e-3 ? 1e6 : ((S[0] > 0 ? 97 : -97) - x) / S[0], ty = Math.abs(S[1]) < 1e-3 ? 1e6 : ((S[1] > 0 ? 66 : -66) - y) / S[1];
+    const t = Math.min(tx, ty), h = t * S[2], H = tx < ty ? (S[0] > 0 ? W.right : W.left) : (S[1] > 0 ? W.far : W.near);
+    return smooth(H - 0.4 - t * 0.012, H + 0.4 + t * 0.012, h);
+  }
+
+  /** 地面での照明塔の明るさ (相対値) */
+  floodAt(x, y, z) {
+    let s = 0;
+    for (const L of CONFIG.floods) { const dx = L[0] - x, dy = L[1] - y, dz = L[2] - z, d2 = dx * dx + dy * dy + dz * dz; s += dz / Math.sqrt(d2) * 9000 / (d2 + 3500); }
+    return s * this.cur.night;
+  }
+
+  /** 面の色を CSS 文字列で返す。a = リニアの反射率, n = 法線 */
+  css(a, nx, ny, nz, sunVis, dist, alpha) {
+    const c = this.cur, S = c.sunDir;
+    const nd = Math.max(nx * S[0] + ny * S[1] + nz * S[2], 0) * sunVis, up = 0.68 + 0.32 * nz, fl = c.night * (1.05 + 0.35 * nz - 0.28 * ny * 0.5);
+    const f = 1 - Math.exp(-dist * c.fogDen), ex = c.exposure;
+    let out = '';
+    for (let i = 0; i < 3; i++) {
+      const bounce = [0.05, 0.075, 0.02][i] * (1 - nz) * (nd + 0.6);
+      let v = a[i] * (c.sunCol[i] * nd + c.amb[i] * up + bounce + fl * (i === 2 ? 1.05 : 1));
+      v = (v * (1 - f) + c.fogCol[i] * f) * ex;
+      v = clamp((v * (2.51 * v + 0.03)) / (v * (2.43 * v + 0.59) + 0.14), 0, 1);
+      out += (i ? ',' : '') + ((Math.pow(v, 1 / 2.2) * 255) | 0);
+    }
+    return alpha === undefined ? `rgb(${out})` : `rgba(${out},${alpha})`;
+  }
+}
+
+/* ---------------------------------------------------------------------
+   4. WeatherSystem  (風・雨・霧)
+   --------------------------------------------------------------------- */
+class WeatherSystem {
+  constructor() {
+    this.type = 'clear'; this.preset = WEATHER_PRESETS.clear; this.dir = 20 * Math.PI / 180;
+    this.speed = this.preset.wind; this.rain = 0; this.wet = 0; this.t = 0; this.gust = 0; this.cloudOff = [0, 0];
+    const rnd = makeRng(21);
+    this.drops = Array.from({ length: 900 }, () => ({ x: rnd(), y: rnd(), z: rnd() }));
+    this.streaks = Array.from({ length: 26 }, () => ({ life: 0, max: 1, x: 0, y: 0, z: 0 }));
+    this.splashes = Array.from({ length: 130 }, () => ({ life: 0, max: 1, x: 0, y: 0 }));
+    this.mist = TextureFactory.mist();
+  }
+  set(type) { this.type = type; this.preset = WEATHER_PRESETS[type]; }
+  get isWet() { return this.wet > 0.5; }
+
+  update(dt, instant) {
+    this.t += dt;
+    const k = instant ? 1 : 1 - Math.exp(-dt * 1.8), p = this.preset;
+    this.speed = lerp(this.speed, p.wind, k); this.rain = lerp(this.rain, p.rain, k);
+    this.wet = lerp(this.wet, p.wet, instant ? 1 : 1 - Math.exp(-dt * (p.wet > this.wet ? 0.9 : 0.35)));
+    this.gust = 1 + 0.16 * Math.sin(this.t * 0.9) + 0.11 * Math.sin(this.t * 2.3 + 1.7) + 0.06 * Math.sin(this.t * 5.1);
+    const v = (0.004 + this.speed * 0.0018) * dt;
+    this.cloudOff[0] += Math.cos(this.dir) * v; this.cloudOff[1] += Math.sin(this.dir) * v;
+  }
+
+  /** 高さ z での風ベクトル。地表付近は弱い */
+  windAt(z, gusty, out) {
+    const s = this.speed * (gusty ? this.gust : 1) * (0.42 + 0.58 * Math.min(1, Math.pow(Math.max(z, 0) / 9, 0.35)));
+    out[0] = Math.cos(this.dir) * s; out[1] = Math.sin(this.dir) * s;
+    return out;
+  }
+
+  /** 風で流れる筋 (強風時のみ) */
+  drawWind(ctx, cam, focus, dt, light) {
+    const vis = smooth(8, 13, this.speed);
+    if (vis <= 0) return;
+    const wx = Math.cos(this.dir), wy = Math.sin(this.dir), a = {}, b = {};
+    ctx.lineCap = 'round';
+    for (const s of this.streaks) {
+      s.life += dt;
+      if (s.life > s.max) { s.life = -Math.random() * 0.8; s.max = 0.7 + Math.random() * 0.7; s.x = focus.x + (Math.random() - 0.5) * 54; s.y = focus.y + (Math.random() - 0.5) * 34; s.z = 0.4 + Math.random() * 8; s.a = Math.random() * 6; }
+      if (s.life < 0) continue;
+      s.x += wx * this.speed * dt * 1.5; s.y += wy * this.speed * dt * 1.5;
+      const f = Math.sin(Math.PI * s.life / s.max), L = this.speed * 0.26;
+      ctx.beginPath();
+      for (let i = 0; i <= 5; i++) {
+        const u = i / 5 * L, w = Math.sin(s.a + u * 0.9 + s.life * 4) * 0.16;
+        if (!cam.project(s.x - wx * u, s.y - wy * u, s.z + w, a)) break;
+        i ? ctx.lineTo(a.x, a.y) : ctx.moveTo(a.x, a.y);
+      }
+      ctx.strokeStyle = `rgba(255,255,255,${(f * 0.24 * vis * (1 - light.cur.night * 0.45)).toFixed(3)})`; ctx.lineWidth = 1.3; ctx.stroke();
+    }
+  }
+
+  /** 斜めに降る雨。奥行き 3 層 */
+  drawRain(ctx, cam, W, H, light) {
+    if (this.rain < 0.02) return;
+    const w = Math.cos(this.dir) * cam.R[0] + Math.sin(this.dir) * cam.R[1], slant = clamp(w * this.speed / 11, -0.75, 0.75), bright = 0.55 + 0.3 * light.cur.night;
+    const n = Math.floor(this.drops.length * this.rain * clamp(W * H / 9e5, 0.45, 1.3));
+    for (let layer = 0; layer < 3; layer++) {
+      const len = [15, 28, 52][layer], sp = [620, 980, 1500][layer];
+      ctx.beginPath();
+      for (let i = layer; i < n && i < this.drops.length; i += 3) {
+        const d = this.drops[i], yy = ((d.y * (H + 80) + this.t * sp * (0.85 + d.z * 0.3)) % (H + 80)) - 40;
+        let xx = (d.x * (W + 200) + (this.t * sp * slant) - cam.yaw * cam.f * (0.3 + layer * 0.3)) % (W + 200); if (xx < 0) xx += W + 200; xx -= 100;
+        ctx.moveTo(xx, yy); ctx.lineTo(xx - len * slant, yy - len);
+      }
+      ctx.strokeStyle = `rgba(214,226,236,${[0.22, 0.28, 0.24][layer] * bright * this.rain})`; ctx.lineWidth = [0.8, 1.1, 1.7][layer]; ctx.stroke();
+    }
+  }
+
+  /** 雨粒が地面で跳ねてできる小さな輪 */
+  drawSplashes(ctx, cam, W, H, dt, light) {
+    if (this.rain < 0.05) return;
+    const a = {}, q = {}, P = CONFIG.pitch; ctx.lineWidth = 1;
+    for (let i = 0; i < this.splashes.length * this.rain; i++) {
+      const s = this.splashes[i]; s.life += dt;
+      if (s.life > s.max) { const g = cam.toGround(Math.random() * W, Math.random() * H); s.life = 0; s.max = 0.22 + Math.random() * 0.25; s.x = g ? g.x : 999; s.y = g ? g.y : 999; }
+      if (Math.abs(s.x) > P.boardX || Math.abs(s.y) > P.boardY || !cam.project(s.x, s.y, 0, a) || a.s < 14) continue;
+      const f = s.life / s.max, R = 0.05 + f * 0.17; cam.project(s.x, s.y + R, 0, q);
+      ctx.strokeStyle = `rgba(222,232,238,${((1 - f) * 0.42 * (1 - light.cur.night * 0.25)).toFixed(3)})`;
+      ctx.beginPath(); ctx.ellipse(a.x, a.y, R * a.s, Math.max(Math.abs(q.y - a.y), 0.6), 0, 0, TAU); ctx.stroke();
+      if (f < 0.35) { ctx.fillStyle = ctx.strokeStyle; ctx.fillRect(a.x - 0.6, a.y - a.s * 0.05 * (1 + f * 3), 1.2, a.s * 0.05); }
+    }
+  }
+
+  /** 手前を流れる薄いもや */
+  drawMist(ctx, cam, W, H, light) {
+    const a = smooth(0.0034, 0.0066, light.cur.fogDen);
+    if (a <= 0.01) return;
+    ctx.save();
+    ctx.imageSmoothingEnabled = true;
+    for (let i = 0; i < 2; i++) {
+      const s = Math.max(W, H) * (1.5 + i * 0.7), sp = (0.012 + i * 0.01) * (0.5 + this.speed);
+      let ox = ((this.t * sp * 40 * Math.sign(Math.cos(this.dir) || 1) - cam.yaw * cam.f * (0.5 + i * 0.3)) % s + s) % s;
+      ctx.globalAlpha = a * (0.13 + i * 0.05) * (1 - light.cur.night * 0.45);
+      for (let x = ox - s; x < W; x += s) ctx.drawImage(this.mist, x, H * (0.02 + i * 0.12) - s * 0.12, s, s * 0.62);
+    }
+    ctx.restore();
+  }
+}
+
+/* ---------------------------------------------------------------------
+   5. Camera
+   --------------------------------------------------------------------- */
+class Camera {
+  constructor() {
+    this.mode = 'broadcast'; this.W = 1280; this.H = 720;
+    this.px = 0; this.py = -64; this.pz = 19; this.yaw = 0.3; this.pitch = -0.24; this.lf = Math.log(1500);
+    this.cx = 640; this.inset = 0;                         // cx = 画面上の中心。パネルの幅だけ左へずらす
+    this.F = [0, 1, 0]; this.R = [1, 0, 0]; this.U = [0, 0, 1]; this.vp = new Float32Array(16);
+    this.basis();
+  }
+  get f() { return this._f; }
+  get viewW() { return this.W - this.inset; }
+  resize(w, h, inset) { this.W = w; this.H = h; this.inset = inset; }
+  basis() {
+    const cy = Math.cos(this.yaw), sy = Math.sin(this.yaw), cp = Math.cos(this.pitch), sp = Math.sin(this.pitch);
+    this.F = [sy * cp, cy * cp, sp]; this.R = [cy, -sy, 0]; this.U = cross3(this.R, this.F); this._f = Math.exp(this.lf);
+  }
+  /** ワールド座標 → 画面座標。out = {x, y, s: 1m のピクセル数, d: 奥行き} */
+  project(x, y, z, out) {
+    const dx = x - this.px, dy = y - this.py, dz = z - this.pz, F = this.F, R = this.R, U = this.U;
+    const d = dx * F[0] + dy * F[1] + dz * F[2];
+    out.d = d;
+    if (d < 0.6) return false;
+    const s = this._f / d;
+    out.s = s; out.x = this.cx + (dx * R[0] + dy * R[1]) * s; out.y = this.H * 0.5 - (dx * U[0] + dy * U[1] + dz * U[2]) * s;
+    return true;
+  }
+  /** 画面座標 → 地面 (z=0) の点 */
+  toGround(sx, sy) {
+    const a = sx - this.cx, b = this.H / 2 - sy, F = this.F, R = this.R, U = this.U, f = this._f;
+    const dz = F[2] * f + U[2] * b;
+    if (dz > -1e-3) return null;
+    const t = -this.pz / dz;
+    return { x: this.px + (F[0] * f + R[0] * a + U[0] * b) * t, y: this.py + (F[1] * f + R[1] * a + U[1] * b) * t };
+  }
+  viewProjection() {
+    const n = 1, far = 700, A = (far + n) / (far - n), B = -2 * far * n / (far - n), sx = 2 * this._f / this.W, sy = 2 * this._f / this.H, P = [this.px, this.py, this.pz], m = this.vp, ox = 2 * this.cx / this.W - 1;
+    for (let i = 0; i < 3; i++) { m[i * 4] = this.R[i] * sx + this.F[i] * ox; m[i * 4 + 1] = this.U[i] * sy; m[i * 4 + 2] = this.F[i] * A; m[i * 4 + 3] = this.F[i]; }
+    const d = dot3(P, this.F);
+    m[12] = -dot3(P, this.R) * sx - d * ox; m[13] = -dot3(P, this.U) * sy; m[14] = -d * A + B; m[15] = -d;
+    return m;
+  }
+
+  /** 画面に収めたい点の集まりから、向きとズームを決める */
+  frame(points, eye, minWidth, pad) {
+    let y0 = 9, y1 = -9, p0 = 9, p1 = -9, dist = 0;
+    for (const p of points) {
+      const dx = p[0] - eye[0], dy = p[1] - eye[1], dz = p[2] - eye[2], h = Math.hypot(dx, dy), yaw = Math.atan2(dx, dy), pit = Math.atan2(dz, h);
+      y0 = Math.min(y0, yaw); y1 = Math.max(y1, yaw); p0 = Math.min(p0, pit); p1 = Math.max(p1, pit); dist = Math.max(dist, h);
+    }
+    const hx = Math.tan((y1 - y0) / 2) + 1e-4, hy = Math.tan((p1 - p0) / 2) + 1e-4;
+    const f = Math.min(this.viewW * (0.5 - pad) / hx, this.H * (0.5 - pad) / hy, this.viewW * dist / minWidth);
+    return { yaw: (y0 + y1) / 2, pitch: (p0 + p1) / 2, f: clamp(f, 260, 12000) };
+  }
+
+  /** ピッチ全体が入る位置を探す */
+  overview() {
+    const { hx, hy } = CONFIG.pitch, f = this.H / 2 / Math.tan(19 * Math.PI / 180), el = 22.5 * Math.PI / 180;
+    for (let D = 90; ; D += 2) {
+      const y = -D * Math.cos(el), z = D * Math.sin(el), near = Math.atan2(-z, -hy - 5 - y), pitch = near + Math.atan(this.H * 0.435 / f);
+      const d = (-hy - y) * Math.cos(pitch) - z * Math.sin(pitch);
+      if ((hx + 4) * f / d < this.viewW * 0.49 || D > 900) return { eye: [0, y, z], yaw: 0, pitch, f };
+    }
+  }
+
+  /**
+   * focus: { ball:[x,y,z], vel:[..], phase:'idle'|'aim'|'flight'|'signal', side:±1, target:[x,y]|null }
+   */
+  update(dt, focus, instant) {
+    let t, eye, speed;
+    if (this.mode === 'overview') { t = this.overview(); eye = t.eye; speed = 2.6; }
+    else {
+      const b = focus.ball, v = focus.vel, gx = focus.side * CONFIG.pitch.hx, asp = clamp(this.viewW / this.H / 1.6, 0.36, 1.1), dg = Math.hypot(gx - b[0], b[1]);
+      eye = [clamp(b[0] * 0.10, -7, 7), -64, 19];
+      const pts = [[b[0], b[1], Math.max(0, b[2])]]; let minW = 34, pad = 0.15; speed = 3.2;
+      const goalPts = [[gx, 4.6, 0], [gx, -4.6, 0], [gx, 0, 6.5]];
+      if (focus.phase === 'signal') { pts.length = 0; pts.push([gx, 6.8, 0], [gx, -6.8, 0], [gx, 0, 6.4], [gx, 0, -2.6]); minW = 17; pad = 0.09; speed = 2.6; }
+      else if (focus.phase === 'aim') { if (focus.target) pts.push([clamp(focus.target[0], -78, 78), clamp(focus.target[1], -48, 48), 0]); if (dg < 62) pts.push(...goalPts); minW = 36; speed = 2.4; }
+      else if (focus.phase === 'flight') {
+        const L = 0.55, sp = Math.hypot(v[0], v[1]);
+        pts.push([clamp(b[0] + v[0] * L, -80, 80), clamp(b[1] + v[1] * L, -50, 50), Math.max(0, b[2] + v[2] * L * 0.6)], [b[0], b[1], 0]);
+        const toward = (v[0] * (gx - b[0]) - v[1] * b[1]) / (sp * dg + 1e-3);
+        if (dg < 50 && toward > 0.75) pts.push(...goalPts);
+        minW = lerp(22, 36, smooth(3, 22, sp)); speed = 3.8;
+      } else if (dg < 47) { pts.push(...goalPts); minW = 30; }
+      if (focus.phase !== 'signal') pts.push([b[0], b[1] - 5, 0]);
+      t = this.frame(pts, eye, minW * asp, pad);
+      if (focus.phase === 'idle') speed = 2.2;
+    }
+    const tg = { px: eye[0], py: eye[1], pz: eye[2], yaw: t.yaw, pitch: t.pitch, lf: Math.log(t.f), cx: this.viewW / 2 };
+    for (const k in tg) { if (instant) { this[k] = tg[k]; this[k + 'V'] = 0; } else spring(this, k, tg[k], speed, dt); }
+    this.basis();
+  }
+}
+
+/* ---------------------------------------------------------------------
+   6. PitchRenderer  (空・芝・白線・スタジアム)
+      外部ライブラリは使わず、ブラウザ標準の WebGL2 だけで描く。
+      芝の色と摩耗はオフスクリーンCanvasで一度だけ生成し、テクスチャとして使い回す。
+   --------------------------------------------------------------------- */
+const GLSL_COMMON = `#version 300 es
+precision highp float; precision highp sampler2D;
+uniform vec3 uCam; uniform float uTime;
+uniform vec3 uSunDir, uSunCol, uAmb, uSkyTop, uSkyHor, uFogCol;
+uniform float uFogDen, uNight, uWet, uRain, uCloud, uOvercast, uExposure;
+uniform vec3 uFlood[4]; uniform vec2 uCloudOff; uniform sampler2D uNoise;
+vec3 tonemap(vec3 c){ c *= uExposure; c = clamp((c*(2.51*c+.03))/(c*(2.43*c+.59)+.14), 0., 1.); return pow(c, vec3(1./2.2)); }
+vec3 floodLight(vec3 P, vec3 N){
+  vec3 s = vec3(0.);
+  for (int i=0;i<4;i++){
+    vec3 L = uFlood[i]-P; float d2 = dot(L,L); L /= sqrt(d2);
+    float spot = .42 + .72*smoothstep(125., 25., length(P.xy - uFlood[i].xy*.30));
+    s += vec3(1.,1.02,1.07) * max(dot(N,L),0.) * spot * 12500./(d2+3500.);
+  }
+  return s*uNight;
+}
+vec3 applyFog(vec3 c, vec3 P, float t){
+  float n = texture(uNoise, P.xy*.006 + uCloudOff*3.).r;
+  float f = 1.-exp(-t*uFogDen*(.62+.76*n) - max(t-300.,0.)*.00055);
+  return mix(c, uFogCol, f);
+}`;
+
+const GROUND_VS = `#version 300 es
+void main(){ vec2 p = vec2((gl_VertexID<<1)&2, gl_VertexID&2); gl_Position = vec4(p*2.-1., 0., 1.); }`;
+
+const GROUND_FS = () => { const P = CONFIG.pitch, G = v => Number(v).toFixed(4); return GLSL_COMMON + `
+uniform vec3 uR, uU, uF; uniform float uFocal; uniform vec2 uCenter; uniform int uSteps;
+uniform sampler2D uTurf, uMask, uBlade; uniform vec4 uStand; // near, far, left, right
+out vec4 o;
+const vec2 TURF = vec2(${G(P.turfHX)}, ${G(P.turfHY)});
+const float LW = ${G(P.lineWidth)}, HX = ${G(P.hx)}, HY = ${G(P.hy)}, TILE = 4.6, LAYER = .060;
+
+float hash(vec2 p){ p = fract(p*vec2(123.34, 456.21)); p += dot(p, p+45.32); return fract(p.x*p.y); }
+
+float lum3(vec3 c){ return dot(c, vec3(.2126,.7152,.0722)); }
+
+/* ---- 空 ---- */
+/* 地平線の丘。近い丘ほど緑が濃く、遠い丘は空の色に溶ける */
+vec3 hills(vec3 d, vec3 c){
+  float a = atan(d.x, d.y)*.95, h = d.z/max(length(d.xy),.01);
+  for (int i=0;i<2;i++){
+    float k = float(i), e = .004+.007*k + .030*(texture(uNoise, vec2(a*(1.-k*.45)+.13+k*.4, .21+k*.3)).r-.30);
+    vec3 g = mix(vec3(.045,.075,.045)*(lum3(uAmb)+lum3(uSunCol)*.4), uFogCol, .66-.26*k);
+    c = mix(c, g, smoothstep(.0018,-.0018, h-e));
+  }
+  return c;
+}
+vec3 sky(vec3 d, bool detail){
+  float h = max(d.z, 0.), s = max(dot(d, uSunDir), 0.);
+  vec3 c = mix(uSkyHor, uSkyTop, 1.-exp(-h*4.6));
+  c += uSunCol*(pow(s,1800.)*14. + pow(s,90.)*.16 + pow(s,7.)*.060)*(1.-uOvercast);
+  if (detail) {
+    vec2 q = d.xy/(d.z+.16)*.17 + uCloudOff;
+    float n = texture(uNoise,q).r*.62 + texture(uNoise,q*2.7+.3).g*.27 + texture(uNoise,q*7.1).g*.11;
+    float th = mix(.80,.20,uCloud), cov = smoothstep(th, th+.26, n);
+    float thick = smoothstep(th+.05, th+.5, n);
+    vec3 lit = uSunCol*(.24+.35*pow(s,4.)) + mix(uSkyHor,uSkyTop,.3)*.95;
+    vec3 cc = mix(lit, mix(uSkyHor,uSkyTop,.5)*.72, thick*.75);
+    cc += uNight*vec3(.012,.014,.02);
+    c = mix(c, cc, cov*smoothstep(.0,.10,h)*.92);
+    if (uNight>.5) { vec2 g = floor(d.xy/(d.z+.3)*190.); c += step(.9985,hash(g))*.35*(1.-cov)*(1.-uOvercast)*smoothstep(.1,.4,h); }
+    c = hills(d, c);
+  }
+  return c;
+}
+
+/* ---- 公式ライン。数式で描くので、どれだけ寄っても輪郭がぼけない ---- */
+float band(float s, float w, float aa){ w = max(w, aa*.85); return clamp((s+w*.5)/aa+.5,0.,1.)-clamp((s-w*.5)/aa+.5,0.,1.); }
+float inside(float v, float a, float b, float aa){ return clamp((v-a)/aa+.5,0.,1.)*clamp((b-v)/aa+.5,0.,1.); }
+float pitchLines(vec2 P, vec2 fw){
+  vec2 a = abs(P); float ax = max(fw.x,.004), ay = max(fw.y,.004), h = LW*.5;
+  float inX = inside(a.x,-1.,HX+h,ax), inY = inside(a.y,-1.,HY+h,ay), m;
+  m = band(a.x-HX, LW, ax)*inY;                                   // エンドライン
+  m = max(m, band(a.y-HY, LW, ay)*inX);                           // サイドライン
+  m = max(m, band(a.x-(HX-13.), LW, ax)*inY);                     // 13m
+  m = max(m, band(a.x-(HX-20.), LW, ax)*inY);                     // 20m
+  m = max(m, band(a.x-(HX-45.), LW, ax)*inY);                     // 45m
+  m = max(m, band(a.x-(HX-65.), LW, ax)*inY);                     // 65m
+  float seg = mod(a.y, 3.2), dash = max(step(a.y, 5.), inside(seg, .6, 2.6, ay));
+  m = max(m, band(P.x, LW, ax)*inY*dash);                         // ハーフウェイ (中央10mは実線、外側は破線)
+  float sr = ${G(P.smallRect.width / 2)}, lr = ${G(P.largeRect.width / 2)};
+  m = max(m, band(a.x-(HX-${G(P.smallRect.depth)}), LW, ax)*inside(a.y,-1.,sr+h,ay)); // スモールレクタングル
+  m = max(m, band(a.y-sr, LW, ay)*inside(a.x, HX-${G(P.smallRect.depth)}, HX, ax));
+  m = max(m, band(a.y-lr, LW, ay)*inside(a.x, HX-${G(P.largeRect.depth)}, HX, ax));   // ラージレクタングル
+  vec2 d = vec2(a.x-(HX-20.), P.y); float r = length(d); vec2 n = d/max(r,.01);
+  m = max(m, band(r-${G(P.dRadius)}, LW, length(n*vec2(ax,ay)))*clamp((HX-20.-a.x)/ax+.5,0.,1.)); // 20mライン上の半円
+  d = vec2(a.x-HX, P.y); r = length(d); n = d/max(r,.01);
+  m = max(m, band(r-${G(P.arcRadius)}, LW, length(n*vec2(ax,ay)))*clamp((HX-20.-a.x)/ax+.5,0.,1.)); // 40mアーク
+  d = vec2(a.x-(HX-${G(P.penaltySpot)}), P.y); r = length(d);
+  m = max(m, clamp((.13-r)/max(ax,ay)+.5,0.,1.));                 // ペナルティスポット
+  return m;
+}
+
+/* ---- スタンドの影 ---- */
+float sunVis(vec2 P){
+  vec3 S = uSunDir;
+  float tx = abs(S.x)<1e-3 ? 1e6 : (sign(S.x)*97.-P.x)/S.x, ty = abs(S.y)<1e-3 ? 1e6 : (sign(S.y)*66.-P.y)/S.y;
+  float t = min(tx,ty), H = tx<ty ? (S.x>0.?uStand.w:uStand.z) : (S.y>0.?uStand.y:uStand.x);
+  float e = .4+t*.012;
+  return smoothstep(H-e, H+e, t*S.z);
+}
+
+/* ---- 雨粒の波紋 ---- */
+vec2 ripples(vec2 p){
+  vec2 g = vec2(0.);
+  for (int i=0;i<3;i++){
+    float s = .62+float(i)*.23; vec2 q = p/s+float(i)*7.3, c = floor(q); float rnd = hash(c+float(i)*13.), T = uTime*1.25+rnd*9., k = fract(T);
+    vec2 ce = (c+.28+.44*vec2(hash(c+floor(T)), hash(c.yx+floor(T)+3.)))*s, d = q*s-ce; float r = length(d)+1e-4, w = r-k*.30;
+    g += d/r*sin(w*70.)*exp(-w*w*1100.)*(1.-k);
+  }
+  return g;
+}
+
+vec3 ground(vec2 P, vec3 dir, float t, vec2 fw){
+  vec2 uv = P/TURF*.5+.5;
+  vec3 mk = texture(uMask, uv).rgb;
+  float outX = max(abs(P.x)-${G(P.boardX)}, abs(P.y)-${G(P.boardY)});
+  float mpp = max(fw.x, fw.y*.22), det = 1.-smoothstep(.022,.13,mpp);
+  /* 草の層を視線に沿って進み、最初にぶつかった葉を採用する (立体感のある草丈) */
+  vec2 slope = dir.xy/max(-dir.z,.07)*LAYER; float lod = max(log2(max(mpp*1024./TILE,1.))-.75, 0.);
+  vec2 bl = vec2(.5); float hit = .0;
+  for (int i=0;i<uSteps;i++){
+    float h = 1.-(float(i)+.5)/float(uSteps);
+    vec2 s = textureLod(uBlade, (P-slope*h)/TILE, lod).rg;
+    hit = h; bl = s; if (s.r > h) break;
+  }
+  bl.r = clamp(.5+(bl.r-.44)*(1.0+lod*.34), 0., 1.);        // 遠目に見ても葉のざらつきが残るようにする
+  float clump = texture(uNoise, P*.83).g, clump2 = texture(uNoise, P*.093).r;
+  vec3 alb = texture(uTurf, uv).rgb;
+  alb *= mix(1., .36+1.12*bl.r+.22*hit, det) * (.92+.16*clump);
+  alb = mix(alb, alb*vec3(1.22,1.05,.72), (bl.g-.35)*.65*det);
+  /* 摩耗: 草丈より深く踏まれた所だけ土がのぞく */
+  float soil = smoothstep(.02,.30, mk.r*1.34-.26-bl.r*.62*mix(.6,1.,det)+(clump-.5)*.55);
+  vec3 dirt = mix(vec3(.150,.112,.060), vec3(.245,.196,.112), clump2)*(.72+.5*bl.g);
+  alb = mix(alb, dirt, soil);
+  /* 白線: 葉の先に乗った塗料。根元と擦れた所では薄い */
+  float ln = pitchLines(P, fw);
+  float paint = ln*mix(.90, smoothstep(.12,.52,bl.r+hit*.25), det*.75)*(1.-soil*.42)*(.80+.20*clump2);
+  alb = mix(alb, vec3(.80,.83,.79), paint*.93);
+  /* ボードの外側は舗装 */
+  float pave = smoothstep(.0,.05,outX);
+  vec3 tar = vec3(.085,.088,.088)*(.75+.5*clump);
+  alb = mix(alb, tar, pave);
+  /* スタンドの外: 畑と生け垣 */
+  float far = smoothstep(18., 26., max(abs(P.x)-97., abs(P.y)-74.));
+  if (far > 0.) {
+    vec2 q = P*.011 + .35*vec2(texture(uNoise,P*.0011).r, texture(uNoise,P*.0011+.4).r), id = floor(q), e = abs(fract(q)-.5);
+    float hedge = smoothstep(.455,.475, max(e.x,e.y)), tr = smoothstep(.56,.66, texture(uNoise,P*.006).g);
+    vec3 fld = mix(vec3(.055,.095,.028), vec3(.13,.145,.045), hash(id))*(.8+.4*clump2);
+    alb = mix(alb, mix(fld, vec3(.018,.036,.014), max(hedge,tr)), far);
+  }
+
+  float wet = uWet; alb *= mix(1., .60, wet);
+  vec3 N = normalize(vec3((bl.g-.5)*.55*det*(1.-soil), (bl.r-.5)*.45*det, 1.));
+  float cloudSh = 1.-.34*smoothstep(.50,.78,texture(uNoise, P*.0024+uCloudOff*2.).r)*(1.-uOvercast)*min(uCloud*1.6,1.);
+  float vis = mix(sunVis(P), 1., far)*cloudSh;
+  vec3 sun = uSunCol*vis, L = sun*max(dot(N,uSunDir),0.);
+  /* 逆光の芝は光を透かして明るく見える */
+  float back = pow(max(dot(normalize(dir.xy), normalize(uSunDir.xy)),0.),2.5)*(1.-uSunDir.z);
+  L += sun*back*.30*(1.-soil)*(1.-pave);
+  L += sun*(1.-uSunDir.z)*.20*(.35+bl.r)*(1.-soil)*(1.-pave);   // 立っている葉は低い光も受け止める
+  vec3 P3 = vec3(P,0.);
+  L = mix(L, vec3(lum3(L))*vec3(1.02,1.,.94)*.62, far);
+  vec3 fl = floodLight(P3, N)*(1.-far);
+  vec3 c = alb*(L + uAmb*(.80+.20*bl.r) + fl);
+  if (far > 0. && uNight > .0) {                             // 夜の家々の明かり
+    vec2 q = P/26., id = floor(q), f = fract(q)-.5; float on = step(.93, hash(id+3.1));
+    c += on*uNight*vec3(1.,.72,.38)*exp(-dot(f,f)*mix(260.,40.,smoothstep(200.,1200.,t)))*1.3*far;
+  }
+  vec3 V = -dir;
+  /* 葉の表面の淡い照り */
+  float fr = pow(1.-max(V.z,0.),4.);
+  vec3 H1 = normalize(uSunDir+V);
+  c += sun*pow(max(dot(N,H1),0.),18.)*.030*(1.-soil);
+  c += mix(uSkyHor,uSkyTop,.5)*fr*.030*(1.-pave);
+  if (wet > .01) {
+    float pud = smoothstep(.62,.80, mk.g+soil*.12+pave*.12)*smoothstep(.25,.9,wet);
+    vec2 rip = ripples(P)*uRain*(1.-smoothstep(.02,.09,mpp));
+    vec3 Nw = normalize(vec3(rip*.34*mix(.35,1.,pud) + (bl.rg-.5)*.20*det*(1.-pud), 1.));
+    vec3 rf = reflect(dir, Nw); rf.z = abs(rf.z);
+    float F = .03+.97*pow(1.-max(dot(V,Nw),0.),5.);
+    vec3 env = sky(rf,false)*smoothstep(.02,.34,rf.z+.06);
+    c = mix(c, c*.62+env*F*1.5, pud*.85);
+    c += env*F*.32*wet*(.35+.65*bl.r)*(1.-pud);
+    c += env*max(length(rip)-.25,0.)*.22*wet;
+    for (int i=0;i<4;i++){
+      vec3 Lf = normalize(uFlood[i]-P3), Hf = normalize(Lf+V);
+      float s1 = max(dot(Nw,Hf),0.);
+      c += uNight*vec3(1.,1.02,1.08)*(pow(s1,2600.)*2.6*pud + pow(s1,60.)*.16*(.3+bl.r) + pow(s1,9.)*.022*bl.r);
+    }
+    c += sun*pow(max(dot(Nw,H1),0.),120.)*.5*wet;
+  }
+  return applyFog(c, P3, t);
+}
+
+void main(){
+  vec2 px = gl_FragCoord.xy-uCenter;
+  vec3 dir = normalize(uF*uFocal + uR*px.x + uU*px.y);
+  float dz = min(dir.z, -.0008), t = -uCam.z/dz;
+  vec2 P = uCam.xy+dir.xy*t;
+  vec2 fw = abs(dFdx(P))+abs(dFdy(P));
+  vec3 c;
+  if (dir.z < -.0009 && t < 3000.) c = ground(P, dir, t, fw);
+  else { c = sky(dir, true); c = mix(c, uFogCol, (1.-exp(-uFogDen*240.))*exp(-max(dir.z,0.)*3.)); }
+  o = vec4(tonemap(c), 1.);
+}`; };
+
+const MESH_VS = `#version 300 es
+layout(location=0) in vec3 aPos; layout(location=1) in vec3 aNor; layout(location=2) in vec2 aUV; layout(location=3) in vec4 aCol;
+uniform mat4 uVP; out vec3 vP, vN; out vec2 vUV; out vec4 vC;
+void main(){ vP=aPos; vN=aNor; vUV=aUV; vC=aCol; gl_Position=uVP*vec4(aPos,1.); }`;
+
+const MESH_FS = GLSL_COMMON + `
+uniform int uMode; uniform float uEmissive, uCheer; uniform sampler2D uTex;
+in vec3 vP, vN; in vec2 vUV; in vec4 vC; out vec4 o;
+float hash(vec2 p){ p = fract(p*vec2(123.34, 456.21)); p += dot(p, p+45.32); return fract(p.x*p.y); }
+void main(){
+  vec3 alb = vC.rgb, N = normalize(vN); float a = 1., flash = 0.;
+  if (uMode == 1) { vec4 t = texture(uTex, vUV); alb *= t.rgb; a = t.a; if (a < .5) discard; }
+  if (uMode == 2) {                                      // 観客: 席ごとに明るさと動きを変える
+    vec2 cell = vec2(floor(vUV.x*96.), floor(vUV.y*8.)+floor(vP.z*2.)*3.), sz = vec2(textureSize(uTex, 0));
+    float lod = max(log2(max(length(dFdx(vUV)*sz), length(dFdy(vUV)*sz)))+.8, 2.1); // 望遠レンズの被写界深度: 寄るほど背景がぼける
+    float h = hash(cell), mv = sin(uTime*(1.6+h*2.+uCheer*7.)+h*40.), row = floor(vUV.y*8.);
+    vec2 uv = vUV + vec2(mv*.0004, -max(mv,0.)*(.0010+uCheer*.0190*step(.3,h)));
+    vec4 t = textureLod(uTex, vec2(uv.x, clamp(uv.y, (row+.03)/8., (row+.97)/8.)), lod);
+    a = clamp((t.a-.42)/max(fwidth(t.a),.05)+.5, 0., 1.); if (a < .05) discard;
+    alb *= t.rgb*(.62+.46*h);
+    vec2 fc = (fract(vUV*vec2(96.,8.))-vec2(.5,.62))*vec2(1.,3.);
+    flash = step(.99985, hash(cell+floor(uTime*7.)))*uNight*(.5+uCheer*2.)*exp(-dot(fc,fc)*14.);
+  }
+  vec3 V = uCam-vP; float dist = length(V); if (dot(N,V)<0.) N = -N;
+  vec3 c = alb*(uSunCol*max(dot(N,uSunDir),0.)*vC.a*(1.-.25*float(uMode==2)) + uAmb*(.50+.50*vC.a)*(.8+.2*N.z));
+  c += alb*(floodLight(vP, N)*.55*vC.a + uNight*(.10+.16*vC.a));
+  c += alb*uEmissive + flash*3.;
+  c += alb*uWet*pow(1.-max(dot(N,normalize(V)),0.),4.)*uSkyHor*.6;
+  o = vec4(tonemap(applyFog(c, vP, dist)), uMode == 2 ? a : 1.);
+}`;
+
+class MeshBuilder {
+  constructor() { this.v = []; }
+  quad(a, b, c, d, col, ao, uv, normal) {
+    const n = normal || norm3(cross3([b[0] - a[0], b[1] - a[1], b[2] - a[2]], [d[0] - a[0], d[1] - a[1], d[2] - a[2]]));
+    const P = [a, b, c, d], U = uv || [[0, 0], [1, 0], [1, 1], [0, 1]], A = Array.isArray(ao) ? ao : [ao, ao, ao, ao];
+    for (const i of [0, 1, 2, 0, 2, 3]) this.v.push(...P[i], ...n, ...U[i], ...col, A[i]);
+  }
+  box(x0, y0, z0, x1, y1, z1, col, ao = 0.9) {
+    const q = (a, b, c, d) => this.quad(a, b, c, d, col, ao);
+    q([x0, y0, z0], [x1, y0, z0], [x1, y0, z1], [x0, y0, z1]); q([x0, y1, z0], [x1, y1, z0], [x1, y1, z1], [x0, y1, z1]);
+    q([x0, y0, z0], [x0, y1, z0], [x0, y1, z1], [x0, y0, z1]); q([x1, y0, z0], [x1, y1, z0], [x1, y1, z1], [x1, y0, z1]);
+    q([x0, y0, z1], [x1, y0, z1], [x1, y1, z1], [x0, y1, z1]);
+  }
+}
+
+class PitchRenderer {
+  constructor(canvas) {
+    const gl = canvas.getContext('webgl2', { antialias: true, alpha: false, powerPreference: 'high-performance' });
+    if (!gl) throw new Error('WEBGL2_UNAVAILABLE');
+    this.canvas = canvas; this.gl = gl; this.scale = 1; this.steps = 9; this.cheer = 0;
+    this.aniso = gl.getExtension('EXT_texture_filter_anisotropic');
+    canvas.addEventListener('webglcontextlost', e => { e.preventDefault(); this.lost = true; });
+    canvas.addEventListener('webglcontextrestored', () => location.reload());
+  }
+
+  async init(onProgress) {
+    const gl = this.gl;
+    onProgress(0.02, '芝を生成しています'); await nextFrame();
+    const turf = await TextureFactory.turf(p => onProgress(0.05 + p * 0.55, '芝を生成しています'));
+    onProgress(0.64, '草の葉を生成しています'); await nextFrame();
+    const blades = TextureFactory.blades();
+    onProgress(0.76, '観客席を生成しています'); await nextFrame();
+    const crowdA = TextureFactory.crowd(301, ['#4f87b4', '#86abc8', '#1b2f4d', '#3a6d9c']), crowdB = TextureFactory.crowd(502, ['#a8863c', '#2b5a3a', '#b89c56', '#1d4229']);
+    onProgress(0.88, 'スタジアムを組み立てています'); await nextFrame();
+    this.tex = {
+      turf: this.texture(turf.color, true, false), mask: this.texture(turf.mask, false, false), blade: this.texture(blades, false, true),
+      crowdA: this.texture(crowdA, true, true), crowdB: this.texture(crowdB, true, true), boards: this.texture(TextureFactory.boards(), true, true),
+      terrace: this.texture(TextureFactory.terrace(), true, true), facade: this.texture(TextureFactory.facade(), true, true), lamps: this.texture(TextureFactory.lamps(), true, false),
+      benchA: this.texture(TextureFactory.bench(5, '#e4dccb'), true, false), benchB: this.texture(TextureFactory.bench(9, '#cf5a24'), true, false),
+      noise: this.texture(TextureFactory.noise(), false, true)
+    };
+    this.progGround = this.program(GROUND_VS, GROUND_FS()); this.progMesh = this.program(MESH_VS, MESH_FS);
+    this.vaoEmpty = gl.createVertexArray();
+    this.buildStadium();
+  }
+
+  program(vs, fs) {
+    const gl = this.gl, p = gl.createProgram();
+    for (const [type, src] of [[gl.VERTEX_SHADER, vs], [gl.FRAGMENT_SHADER, fs]]) {
+      const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s);
+      if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error('shader: ' + gl.getShaderInfoLog(s));
+      gl.attachShader(p, s);
+    }
+    gl.linkProgram(p);
+    if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error('link: ' + gl.getProgramInfoLog(p));
+    const u = {}, n = gl.getProgramParameter(p, gl.ACTIVE_UNIFORMS);
+    for (let i = 0; i < n; i++) { const name = gl.getActiveUniform(p, i).name; u[name.replace('[0]', '')] = gl.getUniformLocation(p, name); }
+    return { p, u };
+  }
+
+  texture(src, srgb, repeat) {
+    const gl = this.gl, t = gl.createTexture(), fmt = srgb ? gl.SRGB8_ALPHA8 : gl.RGBA8;
+    gl.bindTexture(gl.TEXTURE_2D, t);
+    if (src.data) gl.texImage2D(gl.TEXTURE_2D, 0, fmt, src.size, src.size, 0, gl.RGBA, gl.UNSIGNED_BYTE, src.data);
+    else {
+      const max = gl.getParameter(gl.MAX_TEXTURE_SIZE); let c = src;
+      if (c.width > max) { c = makeCanvas(max, Math.round(src.height * max / src.width)); c.getContext('2d').drawImage(src, 0, 0, c.width, c.height); }
+      gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true); gl.texImage2D(gl.TEXTURE_2D, 0, fmt, gl.RGBA, gl.UNSIGNED_BYTE, c); gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+    }
+    gl.generateMipmap(gl.TEXTURE_2D);
+    const wrap = repeat ? gl.REPEAT : gl.CLAMP_TO_EDGE;
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, wrap); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, wrap);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    if (this.aniso) gl.texParameterf(gl.TEXTURE_2D, this.aniso.TEXTURE_MAX_ANISOTROPY_EXT, Math.min(8, gl.getParameter(this.aniso.MAX_TEXTURE_MAX_ANISOTROPY_EXT)));
+    return t;
+  }
+
+  buildStadium() {
+    const P = CONFIG.pitch, WX = P.wallX, WY = P.wallY, RC = 14;
+    const ter = new MeshBuilder(), solid = new MeshBuilder(), cA = new MeshBuilder(), cB = new MeshBuilder(), boards = new MeshBuilder(), facade = new MeshBuilder(), lamps = new MeshBuilder(), bA = new MeshBuilder(), bB = new MeshBuilder();
+    /* --- 屋根付きスタンド: 断面を 奥 → 右奥の角 → 右 へ沿わせる --- */
+    const path = []; let s = 0;
+    const add = (x, y, nx, ny) => { const l = path[path.length - 1]; if (l) s += Math.hypot(x - l.x, y - l.y); path.push({ x, y, nx, ny, s }); };
+    for (let i = 0; i <= 12; i++) add(lerp(-WX + 4, WX - RC, i / 12), WY, 0, 1);
+    for (let i = 1; i <= 10; i++) { const a = Math.PI / 2 * (1 - i / 10); add(WX - RC + Math.cos(a) * RC, WY - RC + Math.sin(a) * RC, Math.cos(a), Math.sin(a)); }
+    for (let i = 1; i <= 8; i++) add(WX, lerp(WY - RC, -WY - 8, i / 8), 1, 0);
+    const at = (p, d, z) => [p.x + p.nx * d, p.y + p.ny * d, z];
+    const conc = [0.30, 0.30, 0.285], dark = [0.05, 0.055, 0.06], metal = [0.55, 0.57, 0.58];
+    const strip = (mb, d0, z0, d1, z1, col, ao0, ao1, uvLen, v0, v1) => {
+      for (let i = 0; i < path.length - 1; i++) {
+        const a = path[i], b = path[i + 1], u0 = a.s / uvLen, u1 = b.s / uvLen;
+        mb.quad(at(a, d0, z0), at(b, d0, z0), at(b, d1, z1), at(a, d1, z1), col, [ao0, ao0, ao1, ao1], [[u0, v0], [u1, v0], [u1, v1], [u0, v1]]);
+      }
+    };
+    const white = [1, 1, 1], who = p => p.x < 8 ? cA : cB;
+    /* 観客席 1 層: 段床の上に、列ごとの切り抜きを垂直に立てる */
+    const tier = (P0, d0, z0, d1, z1, rows, ao0, ao1, pickMesh) => {
+      const dd = (d1 - d0) / rows, dz = (z1 - z0) / rows;
+      for (let i = 0; i < P0.length - 1; i++) {
+        const a = P0[i], b = P0[i + 1], u0 = a.s / 48, u1 = b.s / 48;
+        ter.quad(at(a, d0, z0), at(b, d0, z0), at(b, d1, z1), at(a, d1, z1), white, [ao0, ao0, ao1, ao1], [[a.s / 12, 0], [b.s / 12, 0], [b.s / 12, rows / 4], [a.s / 12, rows / 4]]);
+        for (let r = 0; r < rows; r++) {
+          const d = d0 + (r + 0.55) * dd, bend = a.nx * b.ny !== a.ny * b.nx, z = z0 + (r + 0.35) * dz, ao = lerp(ao0, ao1, r / rows), row = (r * 5 + (r >> 3)) % 8, du = ((r * 7 + (r >> 2)) % 4) * 0.25, v0 = row / 8 + 0.001, v1 = (row + 1) / 8 - 0.001;
+          // 角は区画ごとに幅が変わる。席数を整数にそろえ、通路 (24 席中の 22, 23 番) を避けて区画ごとに違う人を並べる
+          const seats = Math.round(Math.hypot(b.x + b.nx * d - a.x - a.nx * d, b.y + b.ny * d - a.y - a.ny * d) * 2), s0 = ((i * 3 + r) % 4) * 24 + (i * 5 + r * 3) % Math.max(1, 23 - seats);
+          pickMesh(a).quad(at(a, d, z), at(b, d, z), at(b, d, z + 1.5), at(a, d, z + 1.5), white, ao, ((A, B) => [[A, v0], [B, v0], [B, v1], [A, v1]])(bend ? s0 / 96 : u0 + du, bend ? (s0 + seats) / 96 : u1 + du), norm3([-a.nx, -a.ny, 0.55]));
+        }
+      }
+    };
+    strip(solid, 0, 0, 0, 1.25, conc, 0.75, 0.95, 48, 0, 1);
+    tier(path, 0, 1.25, 20.5, 12.6, 24, 1.0, 0.62, who);
+    strip(facade, 20.5, 12.6, 20.5, 16.6, white, 0.4, 0.4, 64, 0, 1);
+    strip(solid, 20.5, 16.6, 16.8, 16.9, dark, 0.2, 0.4, 48, 0, 1);
+    strip(solid, 16.8, 16.4, 16.8, 18.0, [0.62, 0.63, 0.62], 0.95, 0.95, 48, 0, 1);
+    tier(path, 16.8, 17.2, 36, 33.0, 23, 0.92, 0.30, who);
+    strip(solid, 36, 33, 36, 40.4, dark, 0.2, 0.2, 48, 0, 1);
+    strip(solid, 36, 40.4, 12.5, 37.6, [0.12, 0.125, 0.13], 0.10, 0.38, 48, 0, 1);
+    strip(solid, 12.5, 37.5, 12.5, 39.0, metal, 1, 1, 48, 0, 1);
+    strip(solid, 12.5, 39.0, 38, 42.0, [0.42, 0.44, 0.46], 1, 1, 48, 0, 1);
+    { // 左端の断面を塞ぐ
+      const p = path[0], q = (d0, z0, d1, z1, z2, z3) => solid.quad(at(p, d0, z0), at(p, d1, z1), at(p, d1, z2), at(p, d0, z3), conc, 0.75);
+      q(0, 0, 20.5, 0, 12.6, 1.25); q(20.5, 0, 38, 0, 16.6, 16.6); q(20.5, 16.6, 36, 16.6, 33, 18.6); q(36, 0, 38, 0, 42, 40.4);
+    }
+    for (let i = 1; i < path.length; i += 2) { // 屋根を支えるトラス
+      const p = path[i], w = 0.25, tx = -p.ny * w, ty = p.nx * w, a = at(p, 35, 33.5), b = at(p, 14, 37.7);
+      solid.quad([a[0] - tx, a[1] - ty, a[2]], [a[0] + tx, a[1] + ty, a[2]], [b[0] + tx, b[1] + ty, b[2]], [b[0] - tx, b[1] - ty, b[2]], metal, 0.45);
+    }
+    /* --- 屋根のない席: 左のゴール裏の立ち見席と、手前のスタンド前列 --- */
+    const open = (x0, y0, x1, y1, nx, ny, depth, top, rows, rail, wall, pickMesh) => {
+      const n = 8, L = Math.hypot(x1 - x0, y1 - y0), q = Array.from({ length: n + 1 }, (_, i) => ({ x: lerp(x0, x1, i / n), y: lerp(y0, y1, i / n), nx, ny, s: L * i / n + 3 }));
+      for (let i = 0; i < n; i++) {
+        solid.quad(at(q[i], 0, 0), at(q[i + 1], 0, 0), at(q[i + 1], 0, 1.25), at(q[i], 0, 1.25), conc, 0.9);
+        solid.quad(at(q[i], depth, top), at(q[i + 1], depth, top), at(q[i + 1], depth, top + rail), at(q[i], depth, top + rail), wall, 0.95);
+        solid.quad(at(q[i], depth + 0.3, 0), at(q[i + 1], depth + 0.3, 0), at(q[i + 1], depth + 0.3, top + rail), at(q[i], depth + 0.3, top + rail), wall, 0.8);
+      }
+      tier(q, 0, 1.25, depth, top, rows, 1, 1, pickMesh);
+      for (const e of [q[0], q[n]]) solid.quad(at(e, 0, 0), at(e, depth, 0), at(e, depth, top + 1.2), at(e, 0, 1.25), conc, 0.8);
+    };
+    open(-WX, -WY + 2, -WX, WY - 9, -1, 0, 17.5, 10.2, 20, 1.2, conc, () => cA);
+    open(WX - 4, -WY, -WX + 4, -WY, 0, -1, 20, 12.4, 23, 0.1, [0.012, 0.014, 0.016], p => p.x < 0 ? cA : cB);
+    /* --- 広告ボード --- */
+    const h = P.boardH, bx = P.boardX, by = P.boardY;
+    const ad = (ax, ay, cx, cy, off) => {
+      const len = Math.hypot(cx - ax, cy - ay), n = Math.round(len / 7);
+      for (let i = 0; i < n; i++) {
+        const f0 = i / n, f1 = (i + 1) / n, k = (i + off) % 8, a = [lerp(ax, cx, f0), lerp(ay, cy, f0)], b = [lerp(ax, cx, f1), lerp(ay, cy, f1)];
+        boards.quad([a[0], a[1], 0.05], [b[0], b[1], 0.05], [b[0], b[1], h], [a[0], a[1], h], white, 0.95, [[k / 8, 0], [(k + 1) / 8, 0], [(k + 1) / 8, 1], [k / 8, 1]]);
+      }
+    };
+    ad(-bx, by, bx, by, 0); ad(bx, by, bx, -by, 3); ad(-bx, -by, -bx, by, 5);
+    solid.quad([-bx, -by, 0], [bx, -by, 0], [bx, -by, h], [-bx, -by, h], [0.07, 0.075, 0.08], 0.9);
+    solid.quad([-bx, by, h], [bx, by, h], [bx, by + 0.3, h], [-bx, by + 0.3, h], [0.10, 0.10, 0.11], 0.9);
+    /* --- ベンチ (ダッグアウト) --- */
+    for (const [x0, x1, mb] of [[-23, -11, bA], [11, 23, bB]]) {
+      const y0 = 45.7, y1 = 47.35, top = 2.15, frame = [0.52, 0.54, 0.55];
+      solid.quad([x0, y1, 0], [x1, y1, 0], [x1, y1, top], [x0, y1, top], [0.035, 0.05, 0.075], 0.55);
+      solid.quad([x0, y1, top], [x1, y1, top], [x1, y0 + 0.35, top + 0.08], [x0, y0 + 0.35, top + 0.08], [0.24, 0.28, 0.32], 1);
+      solid.quad([x0, y0 + 0.35, top - 0.08], [x1, y0 + 0.35, top - 0.08], [x1, y0 + 0.35, top + 0.08], [x0, y0 + 0.35, top + 0.08], frame, 1);
+      solid.box(x0 + 0.1, 46.55, 0, x1 - 0.1, 47.0, 0.45, [0.05, 0.05, 0.055], 0.6);
+      for (const x of [x0, x1, (x0 + x1) / 2]) solid.box(x - 0.05, y0 + 0.3, 0, x + 0.05, y0 + 0.42, top, frame, 1);
+      mb.quad([x0 + 0.3, 46.5, 0.05], [x1 - 0.3, 46.5, 0.05], [x1 - 0.3, 46.5, 1.55], [x0 + 0.3, 46.5, 1.55], white, 0.72, null, [0, -0.8, 0.6]);
+    }
+    /* --- 照明塔 --- */
+    for (const [x, y, z] of CONFIG.floods) {
+      const w = 0.5; solid.box(x - w, y - w, 0, x + w, y + w, z - 4, [0.30, 0.32, 0.33], 0.9);
+      const n = norm3([-x, -y, 0]), r = [-n[1], n[0], 0], c = (i, j) => [x + r[0] * i + n[0] * (1.4 - j * 0.12), y + r[1] * i + n[1] * (1.4 - j * 0.12), z + j];
+      lamps.quad(c(-6, -4.5), c(6, -4.5), c(6, 4.5), c(-6, 4.5), white, 1);
+    }
+    const up = (mb, tex, mode, em) => ({ ...this.upload(mb), tex, mode, em });
+    this.meshes = [up(solid, 'noise', 0, 'none'), up(ter, 'terrace', 1, 'none'), up(cA, 'crowdA', 2, 'none'), up(cB, 'crowdB', 2, 'none'), up(facade, 'facade', 1, 'facade'), up(boards, 'boards', 1, 'boards'), up(bA, 'benchA', 1, 'none'), up(bB, 'benchB', 1, 'none'), up(lamps, 'lamps', 1, 'lamps')];
+  }
+
+  upload(mb) {
+    const gl = this.gl, vao = gl.createVertexArray(), b = gl.createBuffer(), st = 48;
+    gl.bindVertexArray(vao); gl.bindBuffer(gl.ARRAY_BUFFER, b); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(mb.v), gl.STATIC_DRAW);
+    [[0, 3, 0], [1, 3, 12], [2, 2, 24], [3, 4, 32]].forEach(([l, n, o]) => { gl.enableVertexAttribArray(l); gl.vertexAttribPointer(l, n, gl.FLOAT, false, st, o); });
+    gl.bindVertexArray(null);
+    return { vao, n: mb.v.length / 12 };
+  }
+
+  common(u, cam, light, weather, time) {
+    const gl = this.gl, c = light.cur;
+    gl.uniform3f(u.uCam, cam.px, cam.py, cam.pz); gl.uniform1f(u.uTime, time);
+    gl.uniform3fv(u.uSunDir, c.sunDir); gl.uniform3fv(u.uSunCol, c.sunCol); gl.uniform3fv(u.uAmb, c.amb);
+    gl.uniform3fv(u.uSkyTop, c.skyTop); gl.uniform3fv(u.uSkyHor, c.skyHor); gl.uniform3fv(u.uFogCol, c.fogCol);
+    gl.uniform1f(u.uFogDen, c.fogDen); gl.uniform1f(u.uNight, c.night); gl.uniform1f(u.uWet, weather.wet); gl.uniform1f(u.uRain, weather.rain);
+    gl.uniform1f(u.uCloud, c.cloud); gl.uniform1f(u.uOvercast, c.overcast); gl.uniform1f(u.uExposure, c.exposure);
+    gl.uniform3fv(u.uFlood, CONFIG.floods.flat()); gl.uniform2fv(u.uCloudOff, weather.cloudOff);
+    gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, this.tex.noise); gl.uniform1i(u.uNoise, 0);
+  }
+
+  render(cam, light, weather, time, pixelRatio) {
+    if (this.lost) return;
+    const gl = this.gl, k = pixelRatio * this.scale, w = Math.max(1, Math.round(cam.W * k)), h = Math.max(1, Math.round(cam.H * k));
+    if (this.canvas.width !== w || this.canvas.height !== h) { this.canvas.width = w; this.canvas.height = h; }
+    gl.viewport(0, 0, w, h); gl.clear(gl.DEPTH_BUFFER_BIT | gl.COLOR_BUFFER_BIT);
+    /* 空と地面 (全画面) */
+    let { p, u } = this.progGround;
+    gl.useProgram(p); gl.disable(gl.DEPTH_TEST); this.common(u, cam, light, weather, time);
+    gl.uniform3fv(u.uR, cam.R); gl.uniform3fv(u.uU, cam.U); gl.uniform3fv(u.uF, cam.F); gl.uniform1f(u.uFocal, cam.f * h / cam.H); gl.uniform2f(u.uCenter, cam.cx * w / cam.W, h / 2); gl.uniform1i(u.uSteps, this.steps);
+    const S = CONFIG.stand; gl.uniform4f(u.uStand, S.near, S.far, S.left, S.right);
+    ['turf', 'mask', 'blade'].forEach((t, i) => { gl.activeTexture(gl.TEXTURE1 + i); gl.bindTexture(gl.TEXTURE_2D, this.tex[t]); gl.uniform1i(u[['uTurf', 'uMask', 'uBlade'][i]], 1 + i); });
+    gl.bindVertexArray(this.vaoEmpty); gl.drawArrays(gl.TRIANGLES, 0, 3);
+    /* スタジアム */
+    ({ p, u } = this.progMesh);
+    gl.useProgram(p); gl.enable(gl.DEPTH_TEST); this.common(u, cam, light, weather, time);
+    gl.uniformMatrix4fv(u.uVP, false, cam.viewProjection()); gl.uniform1f(u.uCheer, this.cheer); gl.uniform1i(u.uTex, 1);
+    const c = light.cur, em = { none: 0, facade: c.inner * 0.75, boards: 0.10 + c.lamps * 0.42, lamps: 0.3 + c.lamps * 9 };
+    gl.activeTexture(gl.TEXTURE1);
+    for (const m of this.meshes) { m.mode === 2 ? gl.enable(gl.SAMPLE_ALPHA_TO_COVERAGE) : gl.disable(gl.SAMPLE_ALPHA_TO_COVERAGE); gl.uniform1i(u.uMode, m.mode); gl.uniform1f(u.uEmissive, em[m.em]); gl.bindTexture(gl.TEXTURE_2D, this.tex[m.tex]); gl.bindVertexArray(m.vao); gl.drawArrays(gl.TRIANGLES, 0, m.n); }
+    gl.disable(gl.SAMPLE_ALPHA_TO_COVERAGE); gl.bindVertexArray(null);
+  }
+}
+
+/* ---------------------------------------------------------------------
+   7. Brush  (2.5D 描画の共通部品)
+      ワールド座標のまま円柱・影・多角形を描けるようにする。
+   --------------------------------------------------------------------- */
+class Brush {
+  constructor(ctx, cam, light) { this.ctx = ctx; this.cam = cam; this.light = light; this.a = {}; this.b = {}; this.c = {}; }
+
+  /** 円柱 (先細り可)。断面方向に陰影をつける */
+  tube(ax, ay, az, bx, by, bz, r0, r1, alb, o = {}) {
+    const { ctx, cam, a, b } = this;
+    if (!cam.project(ax, ay, az, a) || !cam.project(bx, by, bz, b)) return;
+    const min = (o.minPx || 0.8) / 2, wa = Math.max(r0 * a.s, min), wb = Math.max(r1 * b.s, min);
+    let dx = b.x - a.x, dy = b.y - a.y; const l = Math.hypot(dx, dy) || 1; dx /= l; dy /= l;
+    const px = -dy, py = dx, vis = o.vis === undefined ? 1 : o.vis, dist = (a.d + b.d) / 2;
+    const mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2, w = Math.max(wa, wb);
+    if (w < 1.3) ctx.fillStyle = this.shade(alb, px, py, 0.1, vis, dist);
+    else {
+      const g = ctx.createLinearGradient(mx - px * w, my - py * w, mx + px * w, my + py * w);
+      for (const t of [-0.94, -0.5, 0, 0.5, 0.94]) g.addColorStop((t + 1) / 2, this.shade(alb, px, py, t, vis, dist));
+      ctx.fillStyle = g;
+    }
+    ctx.beginPath();
+    ctx.moveTo(a.x + px * wa, a.y + py * wa); ctx.lineTo(b.x + px * wb, b.y + py * wb);
+    if (o.cap) ctx.arc(b.x, b.y, wb, Math.atan2(py, px), Math.atan2(-py, -px), true); else ctx.lineTo(b.x - px * wb, b.y - py * wb);
+    ctx.lineTo(a.x - px * wa, a.y - py * wa);
+    if (o.cap) ctx.arc(a.x, a.y, wa, Math.atan2(-py, -px), Math.atan2(py, px), true);
+    ctx.closePath(); ctx.fill();
+  }
+  /** 画面上の横位置 t (-1..1) に対応する円柱表面の色 */
+  shade(alb, px, py, t, vis, dist) {
+    const { R, U, F } = this.cam, k = Math.sqrt(1 - t * t), n = i => (R[i] * px - U[i] * py) * t - F[i] * k;
+    return this.light.css(alb, n(0), n(1), n(2), vis, dist);
+  }
+  sphere(x, y, z, r, alb, vis = 1) {
+    const { ctx, cam, a, light } = this;
+    if (!cam.project(x, y, z, a)) return;
+    const R = Math.max(r * a.s, 0.7), S = light.cur.sunDir, k = light.cur.night > 0.5 ? 0 : 0.45;
+    const lx = dot3(S, cam.R) * k, ly = -dot3(S, cam.U) * k - 0.12, g = ctx.createRadialGradient(a.x + lx * R, a.y + ly * R, R * 0.1, a.x, a.y, R * 1.05);
+    g.addColorStop(0, light.css(alb, S[0], S[1], S[2], vis, a.d)); g.addColorStop(0.65, light.css(alb, -cam.F[0], -cam.F[1], 0.3, vis * 0.7, a.d)); g.addColorStop(1, light.css(alb, -S[0], -S[1], -0.6, 0, a.d));
+    ctx.fillStyle = g; ctx.beginPath(); ctx.arc(a.x, a.y, R, 0, TAU); ctx.fill();
+  }
+  poly(pts, style) {
+    const { ctx, cam, a } = this;
+    ctx.beginPath();
+    for (let i = 0; i < pts.length; i++) { if (!cam.project(pts[i][0], pts[i][1], pts[i][2], a)) return; i ? ctx.lineTo(a.x, a.y) : ctx.moveTo(a.x, a.y); }
+    ctx.closePath(); ctx.fillStyle = style; ctx.fill();
+  }
+
+  /** 霧で薄まる割合。遠いほど影も淡くなる */
+  haze(dist) { return Math.exp(-dist * this.light.cur.fogDen); }
+
+  /** 影を落とす光源の一覧: 太陽 1 つ + 照明塔 4 つ */
+  shadowLights(x, y) {
+    const L = this.light, out = [], S = L.cur.sunDir, v = L.sunShadow * L.sunVisible(x, y);
+    if (v > 0.03) out.push({ sun: true, k: v, dx: -S[0] / S[2], dy: -S[1] / S[2] });
+    if (L.floodShadow > 0.02) for (const p of CONFIG.floods) out.push({ sun: false, k: L.floodShadow, p });
+    return out;
+  }
+  castTo(l, x, y, z, out) {
+    if (l.sun) { out.x = x + l.dx * z; out.y = y + l.dy * z; }
+    else { const t = z / (l.p[2] - z); out.x = x + (x - l.p[0]) * t; out.y = y + (y - l.p[1]) * t; }
+    return out;
+  }
+  /** 棒状のものの影。高い所ほど輪郭が広がり薄くなる */
+  tubeShadow(l, ax, ay, az, bx, by, bz, r, k = 1) {
+    const { ctx, cam, a, b, c } = this, g = {};
+    this.castTo(l, ax, ay, az, c); this.castTo(l, bx, by, bz, g);
+    const X0 = c.x, Y0 = c.y, X1 = g.x, Y1 = g.y, limX = CONFIG.pitch.boardX, limY = CONFIG.pitch.boardY;
+    const n = Math.max(1, Math.min(14, Math.ceil(Math.hypot(X1 - X0, Y1 - Y0) / 3)));
+    for (let i = 0; i < n; i++) {
+      const f0 = i / n, f1 = (i + 1) / n, z = lerp(az, bz, (f0 + f1) / 2), x0 = lerp(X0, X1, f0), y0 = lerp(Y0, Y1, f0), x1 = lerp(X0, X1, f1), y1 = lerp(Y0, Y1, f1);
+      if (Math.max(Math.abs(x0), Math.abs(x1)) > limX || Math.max(Math.abs(y0), Math.abs(y1)) > limY) continue;
+      if (!cam.project(x0, y0, 0, a) || !cam.project(x1, y1, 0, b)) continue;
+      const soft = z * 0.012, vis = l.sun ? this.light.sunVisible((x0 + x1) / 2, (y0 + y1) / 2) / Math.max(this.light.sunVisible(ax, ay), 0.05) : 1;
+      const w0 = (r * 2 + soft) * (a.s + b.s) / 2 * 0.75, w = Math.max(w0, 0.8);
+      ctx.strokeStyle = `rgba(4,8,14,${(this.haze(a.d) * w0 / w * l.k * k * Math.min(vis, 1.2) * clamp(r * 2 / (r * 2 + soft) * 1.25, 0.25, 1)).toFixed(3)})`;
+      ctx.lineWidth = w; ctx.lineCap = 'butt'; ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke();
+    }
+  }
+  /** 地面に貼りついた楕円のグラデーション。(ux,uy) 方向の半径 ra, 直交方向 rb */
+  groundBlob(x, y, ux, uy, ra, rb, stops) {
+    const { ctx, cam, a, b, c } = this;
+    if (!cam.project(x, y, 0, a) || !cam.project(x + ux * 0.5, y + uy * 0.5, 0, b) || !cam.project(x - uy * 0.5, y + ux * 0.5, 0, c)) return;
+    ctx.save(); ctx.globalAlpha = this.haze(a.d);
+    ctx.transform((b.x - a.x) * 2 * ra, (b.y - a.y) * 2 * ra, (c.x - a.x) * 2 * rb, (c.y - a.y) * 2 * rb, a.x, a.y);
+    const g = ctx.createRadialGradient(0, 0, 0, 0, 0, 1);
+    for (const [p, s] of stops) g.addColorStop(p, s);
+    ctx.fillStyle = g; ctx.beginPath(); ctx.arc(0, 0, 1, 0, TAU); ctx.fill(); ctx.restore();
+  }
+}
+
+/* ---------------------------------------------------------------------
+   8. BallPhysics / BallRenderer
+   --------------------------------------------------------------------- */
+class BallPhysics {
+  constructor(weather) {
+    this.weather = weather; this.r = CONFIG.ball.r;
+    this.x = 0; this.y = 0; this.z = this.r; this.vx = this.vy = this.vz = 0; this.wx = this.wy = this.wz = 0;
+    this.m = [1, 0, 0, 0, 1, 0, 0, 0, 1];                 // ボールの向き (回転行列)
+    this.wind = [0, 0]; this.onGround = true; this.onBounce = null; this.onHit = null;
+    this.capsules = [];                                   // ポストとクロスバー
+  }
+  get speed() { return Math.hypot(this.vx, this.vy, this.vz); }
+  place(x, y) { this.x = x; this.y = y; this.z = this.r; this.vx = this.vy = this.vz = this.wx = this.wy = this.wz = 0; this.onGround = true; }
+
+  /** 蹴り出しの速度と回転。dir = 水平方向の単位ベクトル, curve = -1..1 */
+  static launch(dir, speed, loftDeg, curve) {
+    const a = loftDeg * Math.PI / 180, h = Math.cos(a) * speed, K = CONFIG.kick, back = K.backSpin * (0.35 + 0.65 * Math.sin(a)) * speed / K.max;
+    return { vx: dir.x * h, vy: dir.y * h, vz: Math.sin(a) * speed, wx: dir.y * back, wy: -dir.x * back, wz: -curve * K.sideSpin * speed / K.max };
+  }
+
+  /** 空中の加速度: 重力 + 風に対する空気抵抗 + 回転による揚力 (マグヌス力) */
+  static air(s, wind, dt) {
+    const B = CONFIG.ball, P = CONFIG.physics, A = Math.PI * B.r * B.r, k = 0.5 * P.rho * A / B.mass;
+    const ux = s.vx - wind[0], uy = s.vy - wind[1], uz = s.vz, u = Math.hypot(ux, uy, uz) + 1e-6;
+    const cd = 0.23 + 0.24 * (1 - smooth(9, 17, u));       // 速いほど抵抗係数が下がる (ドラッグクライシス)
+    let ax = -k * cd * u * ux, ay = -k * cd * u * uy, az = -P.g - k * cd * u * uz;
+    const w = Math.hypot(s.wx, s.wy, s.wz);
+    if (w > 0.5) {
+      const cl = 1 / (2 + u / (B.r * w)), cx = s.wy * uz - s.wz * uy, cy = s.wz * ux - s.wx * uz, cz = s.wx * uy - s.wy * ux, q = k * cl * u / w;
+      ax += q * cx; ay += q * cy; az += q * cz;
+    }
+    s.vx += ax * dt; s.vy += ay * dt; s.vz += az * dt;
+    const d = Math.exp(-0.12 * dt); s.wx *= d; s.wy *= d; s.wz *= d;
+    s.x += s.vx * dt; s.y += s.vy * dt; s.z += s.vz * dt;
+  }
+
+  /** 接触の撃力。法線方向の反発と、摩擦による速度・回転のやり取り (中空球 I = 2/3 mr^2) */
+  contact(nx, ny, nz, e, mu) {
+    const r = this.r, vn = this.vx * nx + this.vy * ny + this.vz * nz;
+    if (vn >= 0) return 0;
+    this.vx -= (1 + e) * vn * nx; this.vy -= (1 + e) * vn * ny; this.vz -= (1 + e) * vn * nz;
+    const cx = -r * nx, cy = -r * ny, cz = -r * nz;
+    let ux = this.vx + this.wy * cz - this.wz * cy, uy = this.vy + this.wz * cx - this.wx * cz, uz = this.vz + this.wx * cy - this.wy * cx;
+    const un = ux * nx + uy * ny + uz * nz; ux -= un * nx; uy -= un * ny; uz -= un * nz;
+    const u = Math.hypot(ux, uy, uz);
+    if (u > 1e-5) {
+      const j = -Math.min(0.4 * u, mu * (1 + e) * -vn) / u, jx = ux * j, jy = uy * j, jz = uz * j, q = 1.5 / (r * r);
+      this.vx += jx; this.vy += jy; this.vz += jz;
+      this.wx += (cy * jz - cz * jy) * q; this.wy += (cz * jx - cx * jz) * q; this.wz += (cx * jy - cy * jx) * q;
+    }
+    return -vn;
+  }
+
+  step(dt) {
+    const P = CONFIG.physics, wet = this.weather.wet, r = this.r;
+    const e = lerp(P.dry.e, P.wet.e, wet), mu = lerp(P.dry.mu, P.wet.mu, wet), roll = lerp(P.dry.roll, P.wet.roll, wet);
+    this.weather.windAt(this.z, true, this.wind);
+    if (this.onGround) {                                   // 転がり
+      const v = Math.hypot(this.vx, this.vy);
+      let ux = this.vx - this.wy * r, uy = this.vy + this.wx * r; const u = Math.hypot(ux, uy);
+      if (u > 0.02) { const j = Math.min(mu * P.g * dt, 0.4 * u) / u; ux *= -j; uy *= -j; this.vx += ux; this.vy += uy; this.wy -= 1.5 * ux / r; this.wx += 1.5 * uy / r; }
+      if (v > 1e-4) {
+        const drag = 0.012 * v * v, dec = Math.min((roll * P.g * (1 + 0.02 * v) + drag) * dt, v), k = 1 - dec / v;
+        this.vx *= k; this.vy *= k; this.wx *= k; this.wy *= k;
+        const ws = Math.hypot(this.wind[0], this.wind[1]);
+        if (ws > 8 && v > 0.2) { this.vx += this.wind[0] * 0.012 * dt * ws * 0.1; this.vy += this.wind[1] * 0.012 * dt * ws * 0.1; }
+      }
+      if (v < 0.06) this.vx = this.vy = this.wx = this.wy = 0;
+      this.wz *= Math.exp(-3 * dt);
+      this.x += this.vx * dt; this.y += this.vy * dt; this.z = r;
+      if (this.vz > 0.05) this.onGround = false;
+    } else {
+      BallPhysics.air(this, this.wind, dt);
+      if (this.z < r && this.vz < 0) {
+        this.z = r;
+        const vn = -this.vz;
+        if (vn < 0.42) { this.vz = 0; this.onGround = true; }
+        else {
+          this.contact(0, 0, 1, e * (1 - 0.10 * smooth(8, 22, vn)), mu);
+          if (this.onBounce) this.onBounce(vn);
+        }
+      }
+    }
+    for (const c of this.capsules) this.hitCapsule(c);
+    this.hitSurroundings();
+    this.spin(dt);
+  }
+
+  hitCapsule(c) {
+    const dx = c.bx - c.ax, dy = c.by - c.ay, dz = c.bz - c.az, px = this.x - c.ax, py = this.y - c.ay, pz = this.z - c.az;
+    const t = clamp((px * dx + py * dy + pz * dz) / (dx * dx + dy * dy + dz * dz), 0, 1);
+    const nx = px - dx * t, ny = py - dy * t, nz = pz - dz * t, d = Math.hypot(nx, ny, nz), R = this.r + c.r;
+    if (d >= R || d < 1e-6) return;
+    const k = 1 / d; this.x += nx * k * (R - d); this.y += ny * k * (R - d); this.z += nz * k * (R - d);
+    const hit = this.contact(nx * k, ny * k, nz * k, 0.62, 0.25);
+    if (hit > 0.8) { if (this.vz > 0.3) this.onGround = false; if (this.onHit) this.onHit(c.name, hit); }
+  }
+
+  /** 広告ボード・ベンチ・スタンドの壁 */
+  hitSurroundings() {
+    const P = CONFIG.pitch, r = this.r, low = this.z < P.boardH + r * 0.5, ax = Math.abs(this.x), ay = Math.abs(this.y), sx = Math.sign(this.x), sy = Math.sign(this.y);
+    if (low && ax > P.boardX - r && ax < P.boardX + 0.5) { this.x = sx * (P.boardX - r); this.contact(-sx, 0, 0, 0.42, 0.3); }
+    if (low && ay > P.boardY - r && ay < P.boardY + 0.5) { this.y = sy * (P.boardY - r); this.contact(0, -sy, 0, 0.42, 0.3); }
+    if (this.y > 46.0 - r && this.y < 47.3 && ax > 11 && ax < 23 && this.z < 2.2) { this.y = 46.0 - r; this.contact(0, -1, 0, 0.25, 0.4); }
+    // 観客席: 傾斜した床で受け止める
+    const out = Math.max(ax - P.wallX, ay - P.wallY);
+    if (out > -r) {
+      const floor = 1.25 + Math.max(out, 0) * 0.55;
+      if (this.z < floor + r) { if (out < 0.4) { if (ax - P.wallX > ay - P.wallY) { this.x = sx * (P.wallX - r); this.contact(-sx, 0, 0, 0.35, 0.3); } else { this.y = sy * (P.wallY - r); this.contact(0, -sy, 0, 0.35, 0.3); } } else { this.z = floor + r; this.vx *= 0.3; this.vy *= 0.3; this.vz = Math.abs(this.vz) * 0.25; this.wx *= 0.5; this.wy *= 0.5; } }
+    }
+  }
+
+  spin(dt) {
+    const w = Math.hypot(this.wx, this.wy, this.wz), a = w * dt;
+    if (a < 1e-5) return;
+    const x = this.wx / w, y = this.wy / w, z = this.wz / w, c = Math.cos(a), s = Math.sin(a), t = 1 - c, m = this.m;
+    const R = [t * x * x + c, t * x * y - s * z, t * x * z + s * y, t * x * y + s * z, t * y * y + c, t * y * z - s * x, t * x * z - s * y, t * y * z + s * x, t * z * z + c], o = new Array(9);
+    for (let i = 0; i < 3; i++) for (let j = 0; j < 3; j++) o[i * 3 + j] = R[i * 3] * m[j] + R[i * 3 + 1] * m[3 + j] + R[i * 3 + 2] * m[6 + j];
+    for (let i = 0; i < 3; i++) { let l = Math.hypot(o[i * 3], o[i * 3 + 1], o[i * 3 + 2]); for (let j = 0; j < 3; j++) o[i * 3 + j] /= l; } // 誤差の蓄積を防ぐ
+    this.m = o;
+  }
+
+  /** 弾道予測。突風を除いた平均風で、最初に地面へ着くまで計算する */
+  predict(launch) {
+    const s = { x: this.x, y: this.y, z: this.z, ...launch }, w = [0, 0], pts = [[s.x, s.y, s.z]], dt = 1 / 120;
+    for (let i = 1; i < 900; i++) {
+      this.weather.windAt(s.z, false, w); BallPhysics.air(s, w, dt);
+      if (s.z < this.r) { pts.push([s.x, s.y, this.r]); break; }
+      if (i % 4 === 0) pts.push([s.x, s.y, s.z]);
+    }
+    return pts;
+  }
+}
+
+class BallRenderer {
+  constructor() {
+    this.c = makeCanvas(192, 192); this.g = this.c.getContext('2d'); this.trail = [];
+    this.lut = new Uint8ClampedArray(2048); this.lutEx = -1;
+  }
+  /** 18 枚の白いパネル (立方体の各面を 3 本の帯に割った構成) と縫い目・黒いプリント */
+  static panel(x, y, z, aa) {
+    const ax = Math.abs(x), ay = Math.abs(y), az = Math.abs(z); let u, v, f;
+    if (ax >= ay && ax >= az) { u = y / ax; v = z / ax; f = 0; } else if (ay >= az) { u = z / ay; v = x / ay; f = 1; } else { u = x / az; v = y / az; f = 2; }
+    u = Math.atan(u) * 1.27324; v = Math.atan(v) * 1.27324;
+    const au = Math.abs(u), d = Math.min(Math.abs(au - 0.3333), 1 - au, 1 - Math.abs(v)) * 0.7854;
+    const seam = 1 - smooth(0.020 - aa * 0.3, 0.034 + aa, d), strip = au < 0.3333 ? 1 : 0;
+    let ink = 0;
+    if (strip && f === 0) { const q = Math.abs(v); if (au < 0.17 && q < 0.72) ink = (Math.floor((v + 1) * 9.5) % 3 === 0 && au < 0.13) ? 0.15 : 0.95; }
+    if (strip && f === 1) { const q = Math.hypot(u / 0.26, v / 0.34); ink = (q < 1 && q > 0.62) || q < 0.28 ? 0.92 : 0; }
+    if (!strip && f === 2 && au > 0.52 && au < 0.70 && Math.abs(v) < 0.62) ink = 0.9;
+    return { seam, ink, tone: strip ? 1 : 0.94 };
+  }
+  radius(p, cam) { return Math.max(CONFIG.ball.r * CONFIG.ball.visual * p.s, CONFIG.ball.minPx) * (1 + Math.max(0, p.wz) * 0.022); }
+
+  draw(ctx, cam, light, b, vis) {
+    const p = {}; if (!cam.project(b.x, b.y, b.z - b.r, p)) return; p.wz = b.z;
+    const R = this.radius(p, cam), cx = p.x, cy = p.y - R * 0.96, dpr = ctx.getTransform().a || 1, rp = Math.min(R * dpr, 90), size = Math.ceil(rp) * 2 + 4, c = size / 2;
+    const img = this.g.createImageData(size, size), d = img.data, m = b.m, L = light.cur, aa = 1.1 / rp, F = cam.F, Rv = cam.R, U = cam.U, S = L.sunDir;
+    if (this.lutEx !== L.exposure) { this.lutEx = L.exposure; for (let i = 0; i < 2048; i++) { const v = i / 2048 * 5 * L.exposure; this.lut[i] = Math.pow(clamp((v * (2.51 * v + 0.03)) / (v * (2.43 * v + 0.59) + 0.14), 0, 1), 1 / 2.2) * 255; } }
+    const fog = 1 - Math.exp(-p.d * L.fogDen), wet = b.weather.wet;
+    const fl = CONFIG.floods.map(q => norm3([q[0] - b.x, q[1] - b.y, q[2] - b.z]));
+    for (let j = 0; j < size; j++) for (let i = 0; i < size; i++) {
+      const sx = (i + 0.5 - c) / rp, sy = -(j + 0.5 - c) / rp, q = sx * sx + sy * sy;
+      if (q > (1 + aa) * (1 + aa)) continue;
+      const cover = clamp((1 - Math.sqrt(q)) * rp + 0.5, 0, 1), k = Math.sqrt(Math.max(0, 1 - q));
+      const nx = Rv[0] * sx + U[0] * sy - F[0] * k, ny = Rv[1] * sx + U[1] * sy - F[1] * k, nz = U[2] * sy - F[2] * k;
+      const P = BallRenderer.panel(m[0] * nx + m[3] * ny + m[6] * nz, m[1] * nx + m[4] * ny + m[7] * nz, m[2] * nx + m[5] * ny + m[8] * nz, aa);
+      let a = 0.84 * P.tone; a = lerp(a, 0.025, P.ink); a = lerp(a, 0.09, P.seam * 0.9);
+      const nd = Math.max(0, nx * S[0] + ny * S[1] + nz * S[2]) * vis; let fd = 0, sp = 0;
+      if (L.night > 0.01) for (const l of fl) { const t = Math.max(0, nx * l[0] + ny * l[1] + nz * l[2]); fd += t * 0.42; sp += Math.pow(t, 40) * 0.5; }
+      const hx = S[0] - F[0], hy = S[1] - F[1], hz = S[2] - F[2], hl = Math.hypot(hx, hy, hz), hs = Math.pow(Math.max(0, (nx * hx + ny * hy + nz * hz) / hl), 60 + wet * 90) * (0.10 + wet * 0.35) * vis;
+      const up = 0.62 + 0.38 * nz, rim = Math.pow(1 - k, 3) * 0.12, o = (j * size + i) * 4;
+      for (let ch = 0; ch < 3; ch++) {
+        let v = a * (L.sunCol[ch] * nd + L.amb[ch] * up + (1 - nz) * [0.05, 0.085, 0.02][ch] * (0.4 + lum(L.sunCol) * 0.5 * vis + L.night) + (fd + 0.18) * L.night) + L.sunCol[ch] * hs + (sp * L.night + rim * L.skyHor[ch]) * (0.4 + wet);
+        v = v * (1 - fog) + L.fogCol[ch] * fog;
+        d[o + ch] = this.lut[Math.min(2047, (v / 5 * 2048) | 0)];
+      }
+      d[o + 3] = cover * 255;
+    }
+    this.g.clearRect(0, 0, 192, 192); this.g.putImageData(img, 0, 0);
+    const k = R / rp, air = smooth(1.5, 4, b.z) * (1 - fog) ** 2;
+    if (air > 0.01) {                                      // 観客席を背にしても見失わないよう、背景をわずかに落とす
+      const h = ctx.createRadialGradient(cx, cy, R * 0.9, cx, cy, R * 3); h.addColorStop(0, `rgba(6,12,16,${0.42 * air})`); h.addColorStop(1, 'rgba(6,12,16,0)');
+      ctx.fillStyle = h; ctx.beginPath(); ctx.arc(cx, cy, R * 3, 0, TAU); ctx.fill();
+    }
+    ctx.imageSmoothingEnabled = true; ctx.drawImage(this.c, 0, 0, size, size, cx - c * k, cy - c * k, size * k, size * k);
+  }
+
+  /** 高さに応じてずれ・ぼけ・濃さが変わる影 */
+  drawShadow(brush, b) {
+    const rv = Math.max(b.r * CONFIG.ball.visual, CONFIG.ball.minPx / (brush.cam.f / 100) * 0.9), z = Math.max(0, b.z - b.r), q = {};
+    for (const l of brush.shadowLights(b.x, b.y)) {
+      brush.castTo(l, b.x, b.y, z, q);
+      if (Math.abs(q.x) > 95 || Math.abs(q.y) > 70) continue;
+      let ux, uy, el; if (l.sun) { const h = Math.hypot(l.dx, l.dy); ux = l.dx / h; uy = l.dy / h; el = Math.hypot(1, h); } else { const dx = q.x - l.p[0], dy = q.y - l.p[1], h = Math.hypot(dx, dy); ux = dx / h; uy = dy / h; el = Math.hypot(1, h / l.p[2]); }
+      const blur = 1 + z * 0.085, a = l.k / (1 + z * 0.10), core = clamp(0.72 - z * 0.05, 0.05, 0.72), c = v => `rgba(3,7,12,${(a * v).toFixed(3)})`;
+      brush.groundBlob(q.x, q.y, ux, uy, rv * Math.min(el, 4.2) * blur, rv * blur, [[0, c(0.95)], [core, c(0.85)], [1, c(0)]]);
+    }
+    if (z < 0.6) { const a = 0.55 * (1 - z / 0.6); brush.groundBlob(b.x, b.y, 1, 0, rv * 1.15, rv * 1.0, [[0, `rgba(2,5,6,${a})`], [0.45, `rgba(2,5,6,${a * 0.7})`], [1, 'rgba(2,5,6,0)']]); }
+  }
+
+  pushTrail(b, dt) {
+    for (const t of this.trail) t[4] += dt;
+    this.trail.unshift([b.x, b.y, b.z, b.speed, 0]); while (this.trail.length > 160 || this.trail[this.trail.length - 1][4] > 0.75) this.trail.pop();
+  }
+  drawTrail(ctx, cam, light) {
+    const a = {}, T = this.trail; if (T.length < 3 || T[0][3] < 7) return;
+    let px, py, pr;
+    for (let i = 0; i < T.length; i++) {
+      if (!cam.project(T[i][0], T[i][1], T[i][2], a)) break;
+      a.wz = T[i][2]; const f = 1 - i / T.length, r = this.radius(a, cam) * 0.55 * f, y = a.y;
+      if (i) { ctx.strokeStyle = `rgba(255,255,255,${(0.34 * f * smooth(7, 20, T[i][3])).toFixed(3)})`; ctx.lineWidth = (r + pr); ctx.lineCap = 'butt'; ctx.beginPath(); ctx.moveTo(px, py); ctx.lineTo(a.x, y); ctx.stroke(); }
+      px = a.x; py = y; pr = r;
+    }
+  }
+}
+
+/* ---------------------------------------------------------------------
+   9. NetCloth / Goal
+      ネットは質点とばねの格子 (ベルレ法)。ボールが触れた所から揺れが広がる。
+      ローカル座標 (X, y, z): X = ゴールラインから奥への距離
+   --------------------------------------------------------------------- */
+class NetCloth {
+  constructor(nu, nv, fn) {
+    this.nu = nu; this.nv = nv; const n = nu * nv;
+    this.p = new Float32Array(n * 3); this.q = new Float32Array(n * 3); this.rest = new Float32Array(n * 3); this.pin = new Uint8Array(n);
+    this.sx = new Float32Array(n); this.sy = new Float32Array(n);
+    for (let j = 0; j < nv; j++) for (let i = 0; i < nu; i++) { const k = j * nu + i; this.rest.set(fn(i / (nu - 1), j), k * 3); this.pin[k] = i === 0 || j === 0 || i === nu - 1 || j === nv - 1 ? 1 : 0; }
+    this.p.set(this.rest); this.q.set(this.rest);
+    const con = [], add = (a, b) => { const o = this.rest; con.push(a, b, Math.hypot(o[a * 3] - o[b * 3], o[a * 3 + 1] - o[b * 3 + 1], o[a * 3 + 2] - o[b * 3 + 2]) * 1.035); };
+    for (let j = 0; j < nv; j++) for (let i = 0; i < nu; i++) { const k = j * nu + i; if (i + 1 < nu) add(k, k + 1); if (j + 1 < nv) add(k, k + nu); }
+    this.con = con; this.energy = 1;
+  }
+  /** ball: {X,y,z, n:[3], start:撃力} | null */
+  step(dt, wind, time, ball) {
+    const { p, q, rest, pin, con } = this, damp = 0.982; let en = 0;
+    if (!ball && this.energy < 1e-7 && wind[2] < 6) return;
+    for (let k = 0; k < pin.length; k++) {
+      if (pin[k]) continue;
+      const o = k * 3, fl = Math.sin(time * 5.3 + rest[o + 1] * 2.1 + rest[o + 2] * 3) * 0.5 + 0.7;
+      const acc = [wind[0] * wind[2] * 0.020 * fl, wind[1] * wind[2] * 0.020 * fl, -2.2];
+      if (ball && ball.start) {
+        const lx = p[o] - ball.X, ly = p[o + 1] - ball.y, lz = p[o + 2] - ball.z, w = ball.start * Math.exp(-(lx * lx + ly * ly + lz * lz) / 0.42);
+        for (let i = 0; i < 3; i++) q[o + i] -= ball.n[i] * w * dt;
+      }
+      for (let i = 0; i < 3; i++) {
+        const v = (p[o + i] - q[o + i]) * damp; q[o + i] = p[o + i];
+        p[o + i] += v + (acc[i] + (rest[o + i] - p[o + i]) * 26) * dt * dt; en += v * v;
+      }
+      if (ball) {                                          // 糸はボールの前面より外側にしか居られない
+        const dx = p[o] - ball.X, dy = p[o + 1] - ball.y, dz = p[o + 2] - ball.z, n = ball.n, dn = dx * n[0] + dy * n[1] + dz * n[2], lat = Math.sqrt(Math.max(0, dx * dx + dy * dy + dz * dz - dn * dn));
+        if (lat < 0.36 && dn > -0.9) { const need = 0.13 * Math.sqrt(1 - (lat / 0.37) ** 2) - lat * 0.12; if (dn < need) for (let i = 0; i < 3; i++) p[o + i] += n[i] * (need - dn); }
+      }
+    }
+    for (let it = 0; it < 4; it++) for (let c = 0; c < con.length; c += 3) {
+      const a = con[c] * 3, b = con[c + 1] * 3, L = con[c + 2], dx = p[b] - p[a], dy = p[b + 1] - p[a + 1], dz = p[b + 2] - p[a + 2], d = Math.sqrt(dx * dx + dy * dy + dz * dz);
+      if (d <= L) continue;                                // ひもなので、伸びたときだけ引き戻す
+      const pa = pin[con[c]], pb = pin[con[c + 1]], k = (d - L) / d * (pa || pb ? 1 : 0.5) * 0.85;
+      if (!pa) { p[a] += dx * k; p[a + 1] += dy * k; p[a + 2] += dz * k; }
+      if (!pb) { p[b] -= dx * k; p[b + 1] -= dy * k; p[b + 2] -= dz * k; }
+    }
+    this.energy = en;
+  }
+  draw(ctx, cam, sx, j0, j1, style, width, fine) {
+    const { nu, p, sx: X, sy: Y } = this, a = {}, hx = CONFIG.pitch.hx;
+    for (let k = j0 * nu; k < (j1 + 1) * nu; k++) { if (!cam.project(sx * (hx + p[k * 3]), p[k * 3 + 1], p[k * 3 + 2], a)) return; X[k] = a.x; Y[k] = a.y; }
+    ctx.beginPath();
+    for (let j = j0; j <= j1; j++) {
+      for (let i = 0; i < nu; i++) { const k = j * nu + i; i ? ctx.lineTo(X[k], Y[k]) : ctx.moveTo(X[k], Y[k]); }
+      if (fine && j < j1) for (let i = 0; i < nu; i++) { const k = j * nu + i, x = (X[k] + X[k + nu]) / 2, y = (Y[k] + Y[k + nu]) / 2; i ? ctx.lineTo(x, y) : ctx.moveTo(x, y); }
+    }
+    for (let i = 0; i < nu; i++) {
+      for (let j = j0; j <= j1; j++) { const k = j * nu + i; j > j0 ? ctx.lineTo(X[k], Y[k]) : ctx.moveTo(X[k], Y[k]); }
+      if (fine && i < nu - 1) for (let j = j0; j <= j1; j++) { const k = j * nu + i, x = (X[k] + X[k + 1]) / 2, y = (Y[k] + Y[k + 1]) / 2; j > j0 ? ctx.lineTo(x, y) : ctx.moveTo(x, y); }
+    }
+    ctx.strokeStyle = style; ctx.lineWidth = width; ctx.stroke();
+  }
+}
+
+class Goal {
+  constructor(side) {
+    const G = CONFIG.goal, hw = G.width / 2, T = G.netTop, B = G.netBottom, h = G.bar, TOP = 4;
+    this.side = side; this.inside = false; this.contact = null; this.touching = false; this.hw = hw;
+    this.main = new NetCloth(27, 16, (u, j) => { const y = (u * 2 - 1) * hw; if (j <= TOP) return [T * j / TOP, y, h]; const t = (j - TOP) / (15 - TOP); return [lerp(T, B, t), y, h * (1 - t)]; });
+    this.sides = [-1, 1].map(s => new NetCloth(9, 11, (u, j) => { const t = j / 10; return [u * lerp(T, B, t), s * hw, h * (1 - t)]; }));
+    this.TOP = TOP; const L = Math.hypot(h, B - T); this.nBack = [h / L, 0, (B - T) / L];
+    const X = CONFIG.pitch.hx * side, py = hw + G.postR;
+    this.capsules = [
+      { name: 'post', ax: X, ay: -py, az: 0, bx: X, by: -py, bz: G.postHeight, r: G.postR },
+      { name: 'post', ax: X, ay: py, az: 0, bx: X, by: py, bz: G.postHeight, r: G.postR },
+      { name: 'bar', ax: X, ay: -hw, az: h + G.barR, bx: X, by: hw, bz: h + G.barR, r: G.barR }
+    ];
+  }
+
+  /** ボールとネットの力のやり取り。戻り値 = 新しく触れたときの衝突速度 */
+  interact(b, prevX, dt) {
+    const G = CONFIG.goal, s = this.side, X = b.x * s - CONFIG.pitch.hx, r = b.r, hw = this.hw;
+    if (prevX < 0 && X >= 0 && b.z < G.bar && Math.abs(b.y) < hw) this.inside = true;
+    if (X < -0.05) this.inside = false;
+    this.contact = null;
+    if (X < -0.3 || X > 4 || Math.abs(b.y) > hw + 1.2 || b.z > G.bar + 1) { this.touching = false; return 0; }
+    const vX = b.vx * s, faces = [
+      { n: this.nBack, d: (X - G.netBottom) * this.nBack[0] + b.z * this.nBack[2] },
+      { n: [0, 0, 1], d: b.z - G.bar }, { n: [0, 1, 0], d: b.y - hw }, { n: [0, -1, 0], d: -b.y - hw }
+    ];
+    let best = null;
+    if (this.inside) {
+      for (const f of faces) {
+        const pen = f.d + r; if (pen <= 0) continue;
+        const n = f.n, vn = vX * n[0] + b.vy * n[1] + b.vz * n[2], a = -(vn > 0 ? 430 * pen + 20 * vn : 90 * pen + 14 * vn) * dt; // ネットは押し返す力が弱い
+        b.vx += a * n[0] * s; b.vy += a * n[1]; b.vz += a * n[2];
+        const k = Math.exp(-5 * dt); b.vx *= k; b.vy *= k; b.vz *= k; b.wx *= k; b.wy *= k; b.wz *= k;
+        if (!best || pen > best.pen) best = { pen, n, vn };
+      }
+    } else if (X > 0 && faces.every(f => f.d < r)) {       // 外側からネットに当たった
+      const f = faces.reduce((a, c) => c.d > a.d ? c : a), n = f.n, vn = vX * n[0] + b.vy * n[1] + b.vz * n[2];
+      const push = r - f.d; b.x += n[0] * push * s * 0.5; b.y += n[1] * push * 0.5; b.z += n[2] * push * 0.5;
+      if (vn < 0) { b.vx -= 1.15 * vn * n[0] * s; b.vy -= 1.15 * vn * n[1]; b.vz -= 1.15 * vn * n[2]; }
+      const k = Math.exp(-1.6 * dt); b.vx *= k; b.vy *= k;
+      best = { n: n.map(v => -v), vn: -vn };
+    }
+    let hit = 0;
+    if (best) {
+      if (!this.touching && best.vn > 1.2) hit = best.vn;
+      this.contact = { X, y: b.y, z: b.z, n: best.n, start: 0 };
+      if (hit) this.pending = Math.min(hit, 26) * 0.55;
+    }
+    this.touching = !!best;
+    return hit;
+  }
+
+  step(dt, weather) {
+    const w = weather.windAt(2, true, [0, 0]), s = Math.hypot(w[0], w[1]) || 1, wind = [w[0] / s * this.side, w[1] / s, s];
+    if (this.contact && this.pending) { this.contact.start = this.pending; this.pending = 0; }
+    for (const c of [this.main, ...this.sides]) c.step(dt, wind, weather.t, this.contact);
+  }
+
+  drawShadow(br) {
+    const G = CONFIG.goal, X = CONFIG.pitch.hx * this.side, hw = this.hw, s = this.side, q = {};
+    for (const l of br.shadowLights(X, 0)) {
+      const net = [[0, -hw, G.bar], [0, hw, G.bar], [G.netBottom, hw, 0], [G.netBottom, -hw, 0]].map(([d, y, z]) => { br.castTo(l, X + s * d, y, z, q); return [q.x, q.y, 0]; });
+      br.poly(net, `rgba(4,8,14,${(l.k * 0.16 * br.haze(90)).toFixed(3)})`);
+      for (const c of this.capsules) br.tubeShadow(l, c.ax, c.ay, c.az, c.bx, c.by, c.bz, c.r);
+      for (const y of [-hw, hw]) { br.tubeShadow(l, X, y, G.bar, X + s * G.netTop, y, G.bar, 0.03, 0.8); br.tubeShadow(l, X + s * G.netTop, y, G.bar, X + s * G.netBottom, y, 0, 0.03, 0.8); }
+    }
+    for (const y of [-hw - G.postR, hw + G.postR]) br.groundBlob(X, y, 1, 0, 0.24, 0.24, [[0, 'rgba(3,6,5,.5)'], [1, 'rgba(3,6,5,0)']]);
+  }
+
+  /** drawBall(slot) は前後関係に応じて呼ばれる: 1 = ネットの中, 2 = ネットの奥や上 */
+  draw(br, slot, drawBall) {
+    const { ctx, cam, light } = br, G = CONFIG.goal, s = this.side, X = CONFIG.pitch.hx * s, hw = this.hw, a = {}, W = [0.80, 0.81, 0.80];
+    if (!cam.project(X, 0, 1.2, a)) return;
+    const vis = light.sunVisible(X, 0), fine = a.s > 26, al = clamp(a.s / 85, 0.26, 0.62), col = k => { const c = light.css([0.86, 0.87, 0.86], -s * 0.4, -0.4, 0.8, vis, a.d, (al * k).toFixed(3)); return c; }, lw = clamp(a.s * 0.0095, 0.55, 1.5);
+    const near = cam.py < 0 ? -1 : 1, ni = near < 0 ? 0 : 1, T = this.TOP, fr = (y) => {
+      br.tube(X, y, G.bar, X + s * G.netTop, y, G.bar, 0.03, 0.03, W, { vis }); br.tube(X + s * G.netTop, y, G.bar, X + s * G.netBottom, y, 0, 0.03, 0.03, W, { vis, cap: true }); br.tube(X, y, 0.03, X + s * G.netBottom, y, 0.03, 0.03, 0.03, W, { vis });
+    };
+    fr(-near * hw); br.tube(X + s * G.netBottom, -hw, 0.03, X + s * G.netBottom, hw, 0.03, 0.03, 0.03, W, { vis });
+    this.sides[1 - ni].draw(ctx, cam, s, 0, 10, col(0.7), lw, fine);
+    this.main.draw(ctx, cam, s, T, 15, col(1), lw, fine);
+    if (slot === 1) drawBall();
+    this.main.draw(ctx, cam, s, 0, T, col(0.85), lw, fine);
+    this.sides[ni].draw(ctx, cam, s, 0, 10, col(0.85), lw, fine);
+    fr(near * hw);
+    if (slot === 2) drawBall();
+    const post = c => { br.tube(c.ax, c.ay, c.az, c.bx, c.by, c.bz, c.r, c.r * 0.86, W, { minPx: 1.6, vis, cap: true }); };
+    post(this.capsules[1 - ni]);
+    const bar = this.capsules[2]; br.tube(bar.ax, bar.ay, bar.az, bar.bx, bar.by, bar.bz, bar.r, bar.r, W, { minPx: 1.6, vis });
+    post(this.capsules[ni]);
+  }
+
+  /** ボールがこのゴールのどの層にあるか。0 = 奥, 1 = ネット内, 2 = ポストの奥, 3 = 手前 */
+  slotOf(b, cam) {
+    const G = CONFIG.goal, X = b.x * this.side - CONFIG.pitch.hx, near = cam.py < 0 ? -1 : 1;
+    if (X < 0.02) return 3;
+    if (this.inside) return 1;
+    if (b.y * near > this.hw) return 3;
+    if (b.y * -near > this.hw || (X > G.netBottom && b.z < G.bar)) return 0;
+    return 2;
+  }
+}
+
+/* ---------------------------------------------------------------------
+   10. HumanFigure / Umpire / CornerFlag
+       関節を 3D 座標で持つ人型。選手を追加するときもこの描画を使える。
+   --------------------------------------------------------------------- */
+class HumanFigure {
+  /**
+   * o: { x, y, heading, style, armR:{e,h}, armL:{e,h}, sway }
+   * 関節のローカル座標は [右, 前, 高さ]
+   */
+  static draw(br, o) {
+    const { cam, light } = br, ch = Math.cos(o.heading), sh = Math.sin(o.heading), st = o.style, sw = o.sway || 0;
+    const W = j => { const r = j[0] + sw * j[2] * 0.03; return [o.x + j[1] * ch + r * sh, o.y + j[1] * sh - r * ch, j[2]]; };
+    const vis = light.sunVisible(o.x, o.y), limb = (p, q, r0, r1, c) => { const a = W(p), b = W(q); br.tube(...a, ...b, r0, r1, c, { vis, cap: true }); };
+    const depth = j => { const w = W(j); return (w[0] - cam.px) * cam.F[0] + (w[1] - cam.py) * cam.F[1] + (w[2] - cam.pz) * cam.F[2]; };
+    const facing = -(ch * cam.F[0] + sh * cam.F[1]);       // 1 = カメラを向いている
+    const parts = [];
+    for (const s of [-1, 1]) {
+      const hip = [s * 0.095, 0, 0.92], knee = [s * 0.11, 0.03, 0.50], foot = [s * 0.13, -0.01, 0.09];
+      parts.push({ d: depth(knee), f: () => { limb(hip, knee, 0.085, 0.062, st.trousers); limb(knee, foot, 0.062, 0.045, st.trousers); limb([s * 0.13, -0.05, 0.045], [s * 0.145, 0.17, 0.035], 0.045, 0.036, st.shoes); } });
+      const a = s > 0 ? o.armR : o.armL, shd = [s * 0.205, 0, 1.44];
+      parts.push({ d: (depth(a.e) + depth(a.h)) / 2 - 0.03, f: () => { limb(shd, a.e, 0.064, 0.052, st.top); limb(a.e, a.h, 0.052, 0.040, st.top); const h = W(a.h); br.sphere(...h, 0.047, st.skin, vis); } });
+    }
+    parts.push({ d: depth([0, 0, 1.1]), f: () => {
+      const hem = st.coat ? 0.56 : 0.92;
+      limb([0, 0, hem], [0, 0, 1.0], st.coat ? 0.225 : 0.165, 0.185, st.top); limb([0, 0, 0.98], [0, 0, 1.40], 0.185, 0.178, st.top); limb([-0.15, 0, 1.43], [0.15, 0, 1.43], 0.085, 0.085, st.top);
+      if (facing > 0.15) {
+        limb([0, 0.172, 1.44], [0, 0.185, 1.22], 0.045, 0.020, [0.55, 0.62, 0.70]); limb([0, 0.18, 1.43], [0, 0.19, 1.20], 0.020, 0.024, [0.02, 0.03, 0.05]);
+        limb([0, 0.187, 1.18], [0, 0.222, hem + 0.02], 0.006, 0.006, [0.25, 0.25, 0.24]);
+      }
+      limb([0, 0, 1.46], [0, 0.01, 1.60], 0.055, 0.052, st.skin);
+      const hd = W([0, 0.02, 1.70]), bk = W([0, -0.025, 1.735]);
+      if (facing > 0) { br.sphere(...bk, 0.118, st.hair, vis); br.sphere(...hd, 0.106, st.skin, vis); const cap = W([0, 0.0, 1.775]); br.sphere(...cap, 0.094, st.hair, vis); }
+      else { br.sphere(...hd, 0.106, st.skin, vis); br.sphere(...bk, 0.118, st.hair, vis); }
+    } });
+    parts.sort((a, b) => b.d - a.d).forEach(p => p.f());
+  }
+  static shadow(br, x, y) {
+    for (const l of br.shadowLights(x, y)) { br.tubeShadow(l, x, y, 0, x, y, 1.45, 0.19); br.tubeShadow(l, x, y, 1.45, x, y, 1.82, 0.09); }
+    br.groundBlob(x, y, 1, 0, 0.42, 0.42, [[0, 'rgba(3,6,5,.42)'], [1, 'rgba(3,6,5,0)']]);
+  }
+}
+
+const FLAG_COLORS = { green: [0.004, 0.33, 0.085], white: [0.90, 0.90, 0.88], orange: [1.0, 0.27, 0.012] };
+
+class Umpire {
+  constructor(side, near) {
+    this.side = side; this.near = near;
+    this.x = side * (CONFIG.pitch.hx + 1.5); this.y = near ? -5.4 : 5.4;
+    this.heading = side > 0 ? Math.PI + 0.62 : -0.62;
+    this.style = { top: [0.80, 0.80, 0.77], trousers: [0.022, 0.025, 0.032], shoes: [0.012, 0.012, 0.012], coat: true, skin: near ? [0.56, 0.33, 0.21] : [0.62, 0.38, 0.26], hair: near ? [0.30, 0.29, 0.28] : [0.055, 0.032, 0.02] };
+    this.action = null; this.t = 0; this.k = 0; this.phase = near ? 0 : 1.3;
+  }
+  signal(type) { this.action = type; this.t = this.near ? -0.55 : -0.80; }
+  reset() { this.action = null; }
+  update(dt, time) {
+    this.t += dt; this.clock = time + this.phase;
+    const on = this.action && this.t > 0 && this.t < 4.6;
+    this.k = clamp(this.k + (on ? dt / 0.35 : -dt / 0.45), 0, 1);
+    if (on) this.shown = this.action;
+  }
+  pose() {
+    const e = this.k * this.k * (3 - 2 * this.k), t = Math.max(this.t, 0), idle = Math.sin(this.clock * 0.9) * 0.01, mix = (a, b) => mix3(a, b, e);
+    const R0 = { e: [0.285, -0.10, 1.15 + idle], h: [0.05, -0.20, 0.96] }, L0 = { e: [-0.285, -0.10, 1.15 + idle], h: [-0.05, -0.20, 0.95] };
+    const act = this.shown; let R = R0, L = L0, sway = Math.sin(this.clock * 0.7) * 0.25;
+    if (!act || e <= 0) return { armR: R0, armL: L0, sway };
+    const up = (s, w) => ({ e: [s * 0.27, 0.06, 1.70], h: [s * (0.25 + w), 0.08, 1.97] });
+    if (act === 'wide') {                                  // ワイド: 両腕を大きく交差させる
+      const c = 0.5 - 0.5 * Math.cos(t * 5.0), arm = s => ({ e: [s * lerp(0.44, 0.23, c), 0.20, lerp(1.50, 1.42, c)], h: [s * lerp(0.62, -0.20, c), 0.36 + s * 0.045, lerp(1.72, 1.58, c)] });
+      R = arm(1); L = arm(-1);
+    } else if (this.near) {                                // 旗を振る
+      const th = 0.92 * Math.sin(t * 5.2), n = Math.sin(th), c = Math.cos(th); this.th = th; this.w = Math.cos(t * 5.2);
+      R = { e: [0.24 + n * 0.17, 0.12, 1.46 + c * 0.23], h: [0.22 + n * 0.40, 0.17, 1.48 + c * 0.47] }; sway += n * 1.6;
+    } else if (act === 'twoPoint') { const w = Math.sin(t * 4) * 0.03; R = up(1, w); L = up(-1, w); }
+    else if (act === 'point') R = up(1, Math.sin(t * 4) * 0.03);
+    else R = { e: [0.30, 0.20, 1.40], h: [0.22, 0.46, 1.42] };
+    return { armR: { e: mix(R0.e, R.e), h: mix(R0.h, R.h) }, armL: { e: mix(L0.e, L.e), h: mix(L0.h, L.h) }, sway };
+  }
+  draw(br) {
+    const p = this.pose(), o = { x: this.x, y: this.y, heading: this.heading, style: this.style, ...p };
+    HumanFigure.draw(br, o);
+    if (this.near && this.k > 0.4 && this.shown !== 'wide') this.drawFlag(br, p);
+  }
+  drawFlag(br, p) {
+    const col = FLAG_COLORS[{ goal: 'green', point: 'white', twoPoint: 'orange' }[this.shown]], ch = Math.cos(this.heading), sh = Math.sin(this.heading), { light, cam } = br;
+    const W = j => { const r = j[0] + p.sway * j[2] * 0.03; return [this.x + j[1] * ch + r * sh, this.y + j[1] * sh - r * ch, j[2]]; };
+    const th = (this.th || 0) * 1.25, d = [Math.sin(th), 0.16, Math.cos(th)], H = p.armR.h, at = k => [H[0] + d[0] * k, H[1] + d[1] * k, H[2] + d[2] * k];
+    const vis = light.sunVisible(this.x, this.y), b0 = W(at(-0.12)), b1 = W(at(1.02)); br.tube(...b0, ...b1, 0.013, 0.011, [0.42, 0.30, 0.17], { vis });
+    const w = this.w || 0, e = norm3([-Math.cos(th) * w * 1.1 - Math.sin(th) * 0.12, -0.12, Math.sin(th) * w * 1.1 - 0.42 * (1.1 - Math.abs(w))]), N = 9, LEN = 0.92, HGT = 0.62, t = this.t * 13, top = at(1.0), bot = at(1.0 - HGT), dist = Math.hypot(this.x - cam.px, this.y - cam.py);
+    let pa, pb;
+    for (let i = 0; i <= N; i++) {
+      const u = i / N, wv = Math.sin(t - u * 6.2) * 0.095 * u, sag = -0.10 * u * u, a = W([top[0] + e[0] * LEN * u, top[1] + e[1] * LEN * u + wv, top[2] + e[2] * LEN * u + sag + wv * 0.35]), c = W([bot[0] + e[0] * LEN * u, bot[1] + e[1] * LEN * u + wv * 1.15, bot[2] + e[2] * LEN * u + sag * 1.3 + wv * 0.3]);
+      if (i) { const k = 0.80 + 0.30 * Math.cos(t - (u - 0.5 / N) * 6.2); br.poly([pa, a, c, pb], light.css(scale3(col, k), -sh * 0.4, -0.55, 0.62, vis, dist)); br.ctx.strokeStyle = br.ctx.fillStyle; br.ctx.lineWidth = 0.7; br.ctx.stroke(); }
+      pa = a; pb = c;
+    }
+  }
+  drawShadow(br) { HumanFigure.shadow(br, this.x, this.y); }
+}
+
+class CornerFlag {
+  constructor(x, y) { this.x = x; this.y = y; }
+  drawShadow(br) { for (const l of br.shadowLights(this.x, this.y)) br.tubeShadow(l, this.x, this.y, 0, this.x, this.y, 1.5, 0.022); }
+  draw(br, weather) {
+    const { light, cam } = br, vis = light.sunVisible(this.x, this.y), t = weather.t, sp = weather.speed, droop = clamp(1 - sp / 9, 0, 0.9), wx = Math.cos(weather.dir), wy = Math.sin(weather.dir), dist = Math.hypot(this.x - cam.px, this.y - cam.py);
+    br.tube(this.x, this.y, 0, this.x, this.y, 1.55, 0.02, 0.018, [0.75, 0.74, 0.70], { vis, minPx: 1 });
+    const N = 5, L = 0.46; let pa, pb;
+    for (let i = 0; i <= N; i++) {
+      const u = i / N, w = Math.sin(t * (4 + sp * 0.7) - u * 5) * 0.05 * u, h = L * u * (1 - droop * 0.6), a = [this.x + wx * h - wy * w, this.y + wy * h + wx * w, 1.52 - droop * u * 0.34], c = [a[0], a[1], a[2] - 0.32];
+      if (i) br.poly([pa, a, c, pb], light.css(scale3([0.85, 0.20, 0.03], 0.85 + 0.25 * Math.cos(t * (4 + sp * 0.7) - u * 5)), -0.3, -0.6, 0.5, vis, dist));
+      pa = a; pb = c;
+    }
+  }
+}
+
+/* ---------------------------------------------------------------------
+   11. ParticleSystem  (芝・土・水しぶき・波紋)
+   --------------------------------------------------------------------- */
+class ParticleSystem {
+  constructor() { this.list = []; this.max = 700; }
+  add(type, x, y, z, vx, vy, vz, life, size, tint) { if (this.list.length >= this.max) this.list.shift(); this.list.push({ type, x, y, z, vx, vy, vz, life, max: life, size, tint, a: Math.random() * TAU, w: (Math.random() - 0.5) * 24 }); }
+
+  /** 地面を叩いたときの飛散。power 0..1, (dx,dy) = 進行方向 */
+  burst(x, y, dx, dy, power, wet, soil) {
+    const n = Math.round(lerp(4, 46, power) * (1 - wet * 0.45));
+    for (let i = 0; i < n; i++) {
+      const a = Math.random() * TAU, s = (0.4 + Math.random() * 1.6) * (0.5 + power * 1.6), dirt = Math.random() < 0.10 + soil * 0.7;
+      this.add(dirt ? 'soil' : 'grass', x + Math.cos(a) * 0.08, y + Math.sin(a) * 0.08, 0.03, Math.cos(a) * s + dx * power * 2.6, Math.sin(a) * s + dy * power * 2.6, (0.8 + Math.random() * 2.6) * (0.4 + power), 0.9 + Math.random() * 1.1, 0.030 + Math.random() * 0.045, Math.random());
+    }
+    if (wet > 0.25) {
+      const m = Math.round(lerp(10, 90, power) * wet);
+      for (let i = 0; i < m; i++) {
+        const a = Math.random() * TAU, s = (0.8 + Math.random() * 2.4) * (0.5 + power * 1.3);
+        this.add('water', x, y, 0.04, Math.cos(a) * s + dx * power * 3.2, Math.sin(a) * s + dy * power * 3.2, (1.0 + Math.random() * 3.4) * (0.45 + power * 0.8), 0.45 + Math.random() * 0.5, 0.004 + Math.random() ** 3 * 0.016, 0);
+      }
+      this.add('ring', x, y, 0, 0, 0, 0, 0.6, 0.35 + power * 0.7, 0);
+    }
+  }
+  /** 濡れた芝を転がるときの水の筋 */
+  spray(b, wet, dt) {
+    const v = Math.hypot(b.vx, b.vy); if (wet < 0.4 || v < 2.5 || Math.random() > dt * v * 9) return;
+    this.add('water', b.x, b.y, 0.05, -b.vx * 0.12 + (Math.random() - 0.5), -b.vy * 0.12 + (Math.random() - 0.5), 0.8 + Math.random() * 0.9, 0.35, 0.012, 0);
+  }
+  update(dt, weather) {
+    const w = [0, 0];
+    for (const p of this.list) {
+      p.life -= dt; if (p.type === 'ring') continue;
+      weather.windAt(p.z, true, w); const k = p.type === 'grass' ? 3.2 : 0.9, g = p.type === 'grass' ? 7.2 : 9.8;
+      p.vx += (w[0] - p.vx) * k * dt * 0.5; p.vy += (w[1] - p.vy) * k * dt * 0.5; p.vz -= (g + p.vz * k * 0.6) * dt;
+      p.x += p.vx * dt; p.y += p.vy * dt; p.z += p.vz * dt; p.a += p.w * dt;
+      if (p.z < 0.015 && p.vz < 0) { if (p.type === 'water') p.life = Math.min(p.life, 0); p.z = 0.015; p.vx = p.vy = p.vz = 0; p.w = 0; }
+    }
+    this.list = this.list.filter(p => p.life > 0);
+  }
+  draw(br) {
+    const { ctx, cam, light } = br, a = {}, c = {}; if (!this.list.length) return;
+    const pal = [[0.10, 0.23, 0.035], [0.16, 0.31, 0.055], [0.23, 0.33, 0.08]], p0 = this.list[0], vis = light.sunVisible(p0.x, p0.y), dist = Math.hypot(p0.x - cam.px, p0.y - cam.py);
+    const gs = pal.map(k => light.css(k, 0, -0.4, 0.9, vis, dist)), soil = light.css([0.13, 0.085, 0.045], 0, -0.4, 0.9, vis, dist), water = light.css([0.62, 0.68, 0.72], 0, -0.3, 0.9, Math.max(vis, 0.4), dist);
+    ctx.lineCap = 'round';
+    for (const p of this.list) {
+      if (!cam.project(p.x, p.y, p.z, a)) continue;
+      ctx.globalAlpha = clamp(p.life / p.max * 2.4, 0, 1);
+      if (p.type === 'ring') {
+        const f = 1 - p.life / p.max, R = p.size * f; cam.project(p.x, p.y + R, 0, c); ctx.strokeStyle = water; ctx.lineWidth = 1.4 * (1 - f) + 0.4; ctx.globalAlpha = (1 - f) * 0.7; ctx.beginPath(); ctx.ellipse(a.x, a.y, R * a.s, Math.abs(c.y - a.y) + 0.5, 0, 0, TAU); ctx.stroke();
+      } else if (p.type === 'grass') {
+        const l = Math.max(p.size * a.s, 1.6) * 0.8; ctx.strokeStyle = gs[(p.tint * 3) | 0]; ctx.lineWidth = Math.max(0.9, a.s * 0.009); ctx.beginPath(); ctx.moveTo(a.x - Math.cos(p.a) * l, a.y - Math.sin(p.a) * l * 0.8); ctx.lineTo(a.x + Math.cos(p.a) * l, a.y + Math.sin(p.a) * l * 0.8); ctx.stroke();
+      } else if (p.type === 'soil') { ctx.fillStyle = soil; ctx.beginPath(); ctx.arc(a.x, a.y, Math.max(p.size * a.s * 0.42, 0.9), 0, TAU); ctx.fill(); }
+      else { cam.project(p.x - p.vx * 0.016, p.y - p.vy * 0.016, p.z - p.vz * 0.016, c); ctx.strokeStyle = water; ctx.globalAlpha *= 0.75; ctx.lineWidth = Math.max(0.8, p.size * a.s); ctx.beginPath(); ctx.moveTo(c.x, c.y); ctx.lineTo(a.x, a.y); ctx.stroke(); }
+    }
+    ctx.globalAlpha = 1;
+  }
+}
+
+/* ---------------------------------------------------------------------
+   12. ScoreJudge  (得点判定。描画には依存しない)
+   --------------------------------------------------------------------- */
+const RESULTS = {
+  goal:     { points: 3, title: 'GOAL（ゴール）', sub: '3点。緑の旗', flag: '#12a150', hold: 6.0, cheer: 1 },
+  point:    { points: 1, title: 'POINT（ポイント）', sub: '1点。白の旗', flag: '#ffffff', hold: 5.6, cheer: 0.55 },
+  twoPoint: { points: 2, title: 'TWO-POINTER（2ポイント）', sub: '40mアークの外から。2点。オレンジの旗', flag: '#f58a1f', hold: 5.8, cheer: 0.85 },
+  wide:     { points: 0, title: 'WIDE（ワイド）', sub: '枠の外。両腕を交差', flag: '#8d9591', hold: 5.4, cheer: 0.15 },
+  sideline: { points: 0, title: 'SIDELINE（サイドライン）', sub: 'ボールがサイドラインを割りました', flag: '#8d9591', hold: 2.6, cheer: 0 }
+};
+
+class ScoreJudge {
+  constructor() { this.reset(); }
+  reset() { this.score = { 1: { g: 0, p: 0 }, '-1': { g: 0, p: 0 } }; }
+
+  /** side のゴールから見た距離と、2ポイント圏かどうか */
+  static zone(x, y, side) {
+    const P = CONFIG.pitch, d = Math.hypot(P.hx - x * side, y);
+    return { dist: d, two: d >= P.arcRadius && x * side <= P.hx - 20 };   // アークは 20m ラインの外側だけに引かれている
+  }
+
+  /** 1 ステップの移動 (前 → 今) を見て、ボール全体がラインを越えたら結果を返す */
+  check(px, py, pz, b, kick) {
+    const P = CONFIG.pitch, G = CONFIG.goal, r = b.r;
+    for (const side of [1, -1]) {
+      const a = px * side - P.hx - r, c = b.x * side - P.hx - r;
+      if (a < 0 && c >= 0) {
+        const t = a / (a - c), y = lerp(py, b.y, t), z = lerp(pz, b.z, t);
+        if (Math.abs(y) > P.hy + r) return { type: 'sideline', side };
+        if (Math.abs(y) < G.width / 2) {
+          if (z < G.bar) return this.add('goal', side);
+          return this.add(ScoreJudge.zone(kick.x, kick.y, side).two ? 'twoPoint' : 'point', side);
+        }
+        return { type: 'wide', side };
+      }
+    }
+    if (Math.abs(b.y) > P.hy + r && Math.abs(b.x) < P.hx) return { type: 'sideline', side: Math.sign(b.x) || 1 };
+    return null;
+  }
+  add(type, side) { const s = this.score[side]; if (type === 'goal') s.g++; else s.p += RESULTS[type].points; return { type, side }; }
+}
+
+/* ---------------------------------------------------------------------
+   13. KickController  (ドラッグして離すと蹴る)
+   --------------------------------------------------------------------- */
+class KickController {
+  constructor(engine, el) {
+    this.e = engine; this.loft = 38; this.curve = 0; this.preview = true; this.placing = false; this.drag = null; this.shot = null;
+    el.addEventListener('pointerdown', ev => this.down(ev, el)); el.addEventListener('pointermove', ev => this.move(ev));
+    el.addEventListener('pointerup', ev => this.up(ev)); el.addEventListener('pointercancel', () => this.cancel());
+    el.addEventListener('contextmenu', ev => { ev.preventDefault(); this.place(ev.clientX, ev.clientY); });
+    el.addEventListener('wheel', ev => { ev.preventDefault(); this.setLoft(this.loft - Math.sign(ev.deltaY) * 2); }, { passive: false });
+  }
+  setLoft(v) { this.loft = clamp(Math.round(v), 2, 70); this.e.ui.syncKick(); this.compute(); }
+  setCurve(v) { this.curve = clamp(v, -1, 1); this.e.ui.syncKick(); this.compute(); }
+  place(x, y) { const g = this.e.camera.toGround(x, y); if (g) this.e.placeBall(clamp(g.x, -69, 69), clamp(g.y, -42, 42)); }
+
+  down(ev, el) {
+    if (ev.button !== 0 || !ev.isPrimary) return;
+    if (this.placing) { this.place(ev.clientX, ev.clientY); this.e.ui.setPlacing(false); return; }
+    if (this.e.phase === 'dead') this.e.resetBall();
+    if (!this.e.canKick()) { this.e.ui.toast('ボールが止まってから蹴れます', 'R キーでやり直せます', '#8d9591', 1.4); return; }
+    el.setPointerCapture(ev.pointerId); this.drag = { x0: ev.clientX, y0: ev.clientY, x: ev.clientX, y: ev.clientY }; this.shot = null;
+  }
+  move(ev) { if (!this.drag || !ev.isPrimary) return; this.drag.x = ev.clientX; this.drag.y = ev.clientY; this.compute(); }
+  up(ev) { if (!this.drag || !ev.isPrimary) return; this.compute(); const s = this.shot; this.cancel(); if (s) this.e.kick(s); }
+  cancel() { this.drag = null; this.shot = null; }
+
+  /** 画面上の引っ張りを、ボール位置での地面の方向と強さに変換する */
+  compute() {
+    const D = this.drag; if (!D) return;
+    const cam = this.e.camera, b = this.e.ball, sx = D.x0 - D.x, sy = D.y0 - D.y, len = Math.hypot(sx, sy), o = {}, u = {}, v = {};
+    const power = clamp((len - 8) / (Math.min(cam.W, cam.H) * 0.36), 0, 1);
+    if (power <= 0.01 || !cam.project(b.x, b.y, 0, o)) { this.shot = null; return; }
+    cam.project(b.x + 0.5, b.y, 0, u); cam.project(b.x, b.y + 0.5, 0, v);
+    const a = u.x - o.x, c = u.y - o.y, d = v.x - o.x, e = v.y - o.y, det = a * e - c * d; if (Math.abs(det) < 1e-6) return;
+    let gx = (sx * e - sy * d) / det, gy = (a * sy - c * sx) / det; const l = Math.hypot(gx, gy) || 1; gx /= l; gy /= l;
+    const speed = lerp(CONFIG.kick.min, CONFIG.kick.max, power), launch = BallPhysics.launch({ x: gx, y: gy }, speed, this.loft, this.curve);
+    const side = gx >= 0 ? 1 : -1, zone = ScoreJudge.zone(b.x, b.y, side), pts = b.predict(launch);
+    this.shot = { dir: { x: gx, y: gy }, speed, power, loft: this.loft, launch, side, zone, pts, land: pts[pts.length - 1] };
+  }
+
+  draw(br) {
+    const D = this.drag, S = this.shot, { ctx, cam } = br, b = this.e.ball, a = {};
+    if (!D || !S) return;
+    const col = S.zone.two ? '243,154,43' : '255,255,255', ring = (x, y, r, alpha, w) => { ctx.beginPath(); for (let i = 0; i <= 36; i++) { const t = i / 36 * TAU; if (!cam.project(x + Math.cos(t) * r, y + Math.sin(t) * r, 0.01, a)) return; i ? ctx.lineTo(a.x, a.y) : ctx.moveTo(a.x, a.y); } ctx.strokeStyle = `rgba(${col},${alpha})`; ctx.lineWidth = w; ctx.stroke(); };
+    ring(b.x, b.y, 0.8, 0.85, 2);
+    if (this.preview) {
+      ctx.setLineDash([7, 8]); ctx.beginPath();
+      S.pts.forEach((p, i) => { if (cam.project(p[0], p[1], 0.01, a)) i ? ctx.lineTo(a.x, a.y) : ctx.moveTo(a.x, a.y); });
+      ctx.strokeStyle = 'rgba(6,12,9,.42)'; ctx.lineWidth = 2; ctx.stroke(); ctx.setLineDash([]);
+      ctx.fillStyle = `rgb(${col})`;
+      for (let i = 1; i < S.pts.length; i++) { const p = S.pts[i], f = i / S.pts.length; if (!cam.project(p[0], p[1], p[2], a)) continue; ctx.globalAlpha = 0.95 - f * 0.5; ctx.beginPath(); ctx.arc(a.x, a.y, clamp(a.s * 0.07, 2.3, 3.4) * (1 - f * 0.35), 0, TAU); ctx.fill(); }
+      ctx.globalAlpha = 1; ring(S.land[0], S.land[1], 1.1, 0.9, 2); ring(S.land[0], S.land[1], 0.35, 0.7, 1.5);
+    } else {
+      const L = 3 + S.power * 9; ctx.beginPath(); cam.project(b.x + S.dir.x * 1.1, b.y + S.dir.y * 1.1, 0.01, a); ctx.moveTo(a.x, a.y); cam.project(b.x + S.dir.x * L, b.y + S.dir.y * L, 0.01, a); ctx.lineTo(a.x, a.y); ctx.strokeStyle = `rgba(${col},.9)`; ctx.lineWidth = 3; ctx.stroke();
+    }
+    /* 引っ張り量のゲージ */
+    ctx.strokeStyle = 'rgba(255,255,255,.35)'; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.moveTo(D.x0, D.y0); ctx.lineTo(D.x, D.y); ctx.stroke();
+    ctx.lineCap = 'round'; ctx.lineWidth = 5; ctx.strokeStyle = 'rgba(8,14,11,.55)'; ctx.beginPath(); ctx.arc(D.x, D.y, 24, 0, TAU); ctx.stroke();
+    ctx.strokeStyle = `rgb(${col})`; ctx.beginPath(); ctx.arc(D.x, D.y, 24, -Math.PI / 2, -Math.PI / 2 + TAU * S.power); ctx.stroke();
+  }
+}
+
+/* ---------------------------------------------------------------------
+   14. UIPanel
+   --------------------------------------------------------------------- */
+class UIPanel {
+  constructor(engine) {
+    this.e = engine; const e = engine;
+    document.querySelectorAll('.seg').forEach(seg => seg.addEventListener('click', ev => { const b = ev.target.closest('button'); if (b) e.set(seg.dataset.group, b.dataset.v); }));
+    $('panelToggle').addEventListener('click', () => this.togglePanel());
+    $('loft').addEventListener('input', ev => e.kicker.setLoft(+ev.target.value)); $('curve').addEventListener('input', ev => e.kicker.setCurve(ev.target.value / 100));
+    $('windDir').addEventListener('input', ev => { e.weather.dir = ev.target.value * Math.PI / 180; this.syncWind(); });
+    $('spots').addEventListener('click', ev => { const b = ev.target.closest('button'); if (b) e.placeSpot(+b.dataset.d, +b.dataset.a); });
+    $('btnSide').addEventListener('click', () => { e.side *= -1; $('btnSide').textContent = '狙うゴール：' + (e.side > 0 ? '右' : '左'); e.placeSpot(e.spot.d, e.spot.a); });
+    $('btnPlace').addEventListener('click', () => this.setPlacing(!e.kicker.placing));
+    $('btnPreview').addEventListener('click', () => { const v = e.kicker.preview = !e.kicker.preview; $('btnPreview').setAttribute('aria-pressed', v); $('btnPreview').textContent = '弾道予測 ' + (v ? '表示' : '非表示'); });
+    $('btnReset').addEventListener('click', () => e.resetBall());
+    addEventListener('keydown', ev => { if (ev.ctrlKey || ev.metaKey || ev.altKey) return; const k = ev.key.toLowerCase(); if (k === 'r') e.resetBall(); else if (k === 'c') e.set('camera', e.camera.mode === 'broadcast' ? 'overview' : 'broadcast'); else if (k === 'escape') { e.kicker.cancel(); this.setPlacing(false); } });
+    if (innerWidth <= 900 || innerHeight <= 520) this.togglePanel();
+  }
+  togglePanel() { const c = $('panel').classList.toggle('closed'); $('panelToggle').setAttribute('aria-expanded', !c); this.e.resize(); }
+  setPlacing(v) { this.e.kicker.placing = v; $('btnPlace').setAttribute('aria-pressed', v); if (v && innerWidth <= 900 && !$('panel').classList.contains('closed')) this.togglePanel(); }
+  syncGroup(g, v) { document.querySelectorAll(`.seg[data-group="${g}"] button`).forEach(b => b.setAttribute('aria-pressed', b.dataset.v === v)); }
+  syncKick() { const k = this.e.kicker, c = Math.round(k.curve * 100); $('loft').value = k.loft; $('loftOut').textContent = k.loft + '°'; $('curve').value = c; $('curveOut').textContent = c === 0 ? 'なし' : (c > 0 ? '右へ ' : '左へ ') + Math.abs(c) + '%'; }
+  syncWind() { const d = Math.round(this.e.weather.dir * 180 / Math.PI) % 360, n = ['右ゴール側へ', '右奥へ', '奥へ', '左奥へ', '左ゴール側へ', '左手前へ', '手前へ', '右手前へ'][Math.round(d / 45) % 8]; $('windDir').value = d; $('windDirOut').textContent = n; }
+  syncScore() { const s = this.e.judge.score, f = t => `${t.g}-${String(t.p).padStart(2, '0')}<small>(${t.g * 3 + t.p})</small>`; $('scoreR').innerHTML = f(s[1]); $('scoreL').innerHTML = f(s[-1]); }
+  toast(title, sub, color, sec) { const b = $('banner'); b.style.setProperty('--flag', color); b.querySelector('strong').textContent = title; b.querySelector('em').textContent = sub; b.classList.add('show'); this.until = performance.now() + sec * 1000; }
+  hideToast() { $('banner').classList.remove('show'); this.until = 0; }
+
+  frame(cam, weather) {
+    const w = weather, fx = Math.cos(w.dir), fy = Math.sin(w.dir), h = Math.hypot(cam.F[0], cam.F[1]) || 1, ax = fx * cam.R[0] + fy * cam.R[1], ay = (fx * cam.F[0] + fy * cam.F[1]) / h;
+    $('windArrow').setAttribute('transform', `rotate(${(Math.atan2(-ay, ax) * 180 / Math.PI).toFixed(1)}) scale(${(0.72 + Math.min(w.speed, 16) / 16 * 0.38).toFixed(2)})`);
+    const t = (w.speed * w.gust).toFixed(1) + ' m/s'; if (t !== this.ws && (!this.wt || performance.now() - this.wt > 220)) { this.ws = t; this.wt = performance.now(); $('windSpeed').textContent = t; }
+    $('windBox').classList.toggle('strong', w.speed > 9);
+    if (this.until && performance.now() > this.until) this.hideToast();
+    const s = this.e.kicker.shot; $('readout').classList.toggle('show', !!s);
+    if (s) { $('roPower').textContent = s.speed.toFixed(1) + ' m/s'; $('roLoft').textContent = s.loft + '°'; $('roDist').textContent = s.zone.dist.toFixed(1) + ' m'; const z = $('roZone'); z.classList.toggle('two', s.zone.two); z.querySelector('b').textContent = s.zone.two ? '2点（アーク外）' : '1点（アーク内）'; }
+  }
+}
+
+/* ---------------------------------------------------------------------
+   15. GameEngine
+   --------------------------------------------------------------------- */
+class GameEngine {
+  constructor() {
+    this.canvas = $('fxCanvas'); this.ctx = this.canvas.getContext('2d');
+    this.pitch = new PitchRenderer($('glCanvas')); this.camera = new Camera(); this.weather = new WeatherSystem(); this.light = new LightingSystem();
+    this.brush = new Brush(this.ctx, this.camera, this.light); this.ball = new BallPhysics(this.weather); this.ballView = new BallRenderer();
+    this.goals = [new Goal(1), new Goal(-1)]; this.umpires = [1, -1].flatMap(s => [new Umpire(s, true), new Umpire(s, false)]);
+    this.flags = [[-1, -1], [-1, 1], [1, -1], [1, 1]].map(([a, b]) => new CornerFlag(a * (CONFIG.pitch.hx + 0.1), b * (CONFIG.pitch.hy + 0.1)));
+    this.particles = new ParticleSystem(); this.judge = new ScoreJudge();
+    this.ball.capsules = this.goals.flatMap(g => g.capsules);
+    this.side = 1; this.spot = { d: 42, a: 0 }; this.phase = 'idle'; this.time = 0; this.acc = 0; this.deadT = 0; this.result = null; this.origin = { x: 28, y: 0 };
+    this.kicker = new KickController(this, this.canvas); this.ui = new UIPanel(this);
+    this.ball.onBounce = v => { const b = this.ball, h = Math.hypot(b.vx, b.vy) || 1; if (v > 1.4) this.particles.burst(b.x, b.y, b.vx / h, b.vy / h, clamp((v - 1) / 17, 0, 0.8), this.weather.wet, TextureFactory.wear(b.x, b.y)); };
+    this.ball.onHit = (name, v) => { if (this.phase === 'flight' && v > 2) this.ui.toast(name === 'bar' ? 'CROSSBAR（クロスバー直撃）' : 'POST（ポスト直撃）', '跳ね返りはそのまま続行', '#e8e6dc', 1.5); };
+    addEventListener('resize', () => this.resize());
+  }
+
+  async start() {
+    const bar = $('bar').firstElementChild;
+    await this.pitch.init((p, msg) => { bar.style.width = (p * 100).toFixed(0) + '%'; $('loadMsg').textContent = msg; });
+    this.set('time', 'day'); this.set('weather', 'clear'); this.set('camera', 'broadcast');
+    this.ui.syncKick(); this.ui.syncWind(); this.ui.syncScore(); this.resize(); this.placeSpot(42, 0); this.settle();
+    $('loading').classList.add('done');
+    let last = performance.now();
+    const loop = now => { const dt = clamp((now - last) / 1000, 0, 0.1); last = now; if (!this.paused) { this.watchSpeed(dt); this.update(dt); this.render(); } requestAnimationFrame(loop); };
+    requestAnimationFrame(loop);
+  }
+  /** 光・天候・カメラを目標値へ即座に合わせる */
+  settle() { this.weather.update(0, true); this.light.update(0, this.weather, true); this.camera.update(0, this.focus(), true); }
+
+  resize() {
+    const W = innerWidth, H = innerHeight, d = Math.min(devicePixelRatio || 1, (this.quality || 0) > 1 ? 1 : 2);
+    const panel = $('panel'), inset = W > 900 && !panel.classList.contains('closed') ? panel.offsetWidth + 14 : 0;
+    this.dpr = d; this.camera.resize(W, H, inset); $('app').style.setProperty('--cx', (W - inset) / 2 + 'px'); this.canvas.width = Math.round(W * d); this.canvas.height = Math.round(H * d);
+    this.glRatio = Math.min(d, Math.sqrt(3.0e6 / (W * H)));
+  }
+  /** 重い端末では地面の解像度と草の計算回数を自動で下げる */
+  watchSpeed(dt) {
+    if (document.hidden) return;
+    this.avg = lerp(this.avg || 0.016, dt, 0.06); this.slow = this.avg > 0.026 ? (this.slow || 0) + dt : 0;
+    if (this.slow > 1.2 && (this.quality || 0) < 3) {
+      this.quality = (this.quality || 0) + 1; [this.pitch.scale, this.pitch.steps] = [[1, 9], [0.8, 6], [0.62, 4], [0.45, 3]][this.quality];
+      this.slow = 0; this.avg = 0.016; this.resize();
+    }
+  }
+
+  set(group, v) {
+    if (group === 'time') this.light.time = v; else if (group === 'weather') this.weather.set(v); else if (group === 'camera') this.camera.mode = v;
+    this.ui.syncGroup(group, v);
+  }
+  placeSpot(d, a) { this.spot = { d, a }; const r = a * Math.PI / 180; this.placeBall(this.side * (CONFIG.pitch.hx - Math.cos(r) * d), Math.sin(r) * d); }
+  placeBall(x, y) { this.origin = { x, y }; this.resetBall(); }
+  resetBall() {
+    this.ball.place(this.origin.x, this.origin.y); this.phase = 'idle'; this.result = null; this.ballView.trail.length = 0; this.kicker.cancel(); this.ui.hideToast();
+    this.goals.forEach(g => { g.inside = false; g.contact = null; g.touching = false; }); this.umpires.forEach(u => u.reset());
+  }
+  canKick() { return this.phase === 'idle' || (this.phase === 'flight' && this.ball.onGround && this.ball.speed < 4); }
+
+  kick(s) {
+    const b = this.ball; this.origin = { x: b.x, y: b.y }; Object.assign(b, s.launch); b.z = Math.max(b.z, b.r + 0.02); b.onGround = false; this.phase = 'flight'; this.kickSide = s.side; this.ballView.trail.length = 0;
+    this.particles.burst(b.x, b.y, s.dir.x, s.dir.y, 0.18 + s.power * 0.75, this.weather.wet, TextureFactory.wear(b.x, b.y));
+  }
+
+  finish(r) {
+    const R = RESULTS[r.type]; this.phase = 'dead'; this.deadT = 0; this.result = { ...r, ...R };
+    this.ui.toast(R.title, R.sub, R.flag, r.type === 'sideline' ? 2.2 : 4.4); this.ui.syncScore();
+    this.pitch.cheer = Math.max(this.pitch.cheer, R.cheer);
+    if (r.type !== 'sideline') this.umpires.filter(u => u.side === r.side).forEach(u => u.signal(r.type));
+  }
+
+  /** 物理 1 ステップ */
+  stepPhysics(dt) {
+    const b = this.ball, x = b.x, y = b.y, z = b.z;
+    if (this.phase === 'idle' && b.speed === 0) return;
+    b.step(dt);
+    for (const g of this.goals) { const hit = g.interact(b, x * g.side - CONFIG.pitch.hx, dt); if (hit && this.weather.wet > 0.4) for (let i = 0; i < 26; i++) this.particles.add('water', b.x, b.y, b.z, (Math.random() - 0.5) * 4, (Math.random() - 0.5) * 4, Math.random() * 2, 0.5, 0.012, 0); }
+    if (this.phase === 'flight') {
+      const r = this.judge.check(x, y, z, b, this.origin);
+      if (r) this.finish(r); else if (b.onGround && b.speed < 0.08) { b.place(b.x, b.y); this.phase = 'idle'; this.origin = { x: b.x, y: b.y }; }
+    }
+  }
+
+  update(dt) {
+    this.time += dt; this.dt = dt; this.weather.update(dt); this.light.update(dt, this.weather);
+    this.acc += dt; const h = CONFIG.physics.step; let n = 0;
+    while (this.acc >= h && n < 40) { this.stepPhysics(h); this.netAcc = (this.netAcc || 0) + h; if (this.netAcc >= h * 2) { this.goals.forEach(g => g.step(this.netAcc, this.weather)); this.netAcc = 0; } this.acc -= h; n++; }
+    if (n === 40) this.acc = 0;
+    if (this.phase === 'dead') { this.deadT += dt; if (this.deadT > this.result.hold) this.resetBall(); }
+    this.pitch.cheer *= Math.exp(-dt * 0.32); if (this.ball.onGround) this.particles.spray(this.ball, this.weather.wet, dt);
+    this.particles.update(dt, this.weather); this.umpires.forEach(u => u.update(dt, this.time)); this.ballView.pushTrail(this.ball, dt);
+    this.camera.update(dt, this.focus()); this.ui.frame(this.camera, this.weather);
+  }
+
+  focus() {
+    const b = this.ball, s = this.kicker.shot; let phase = this.phase, side = this.side;
+    if (this.kicker.drag) phase = 'aim'; if (s) side = s.side; if (phase === 'flight') side = this.kickSide;
+    if (phase === 'dead') { const goalEnd = this.result.type !== 'sideline'; side = this.result.side; phase = goalEnd && this.deadT > 0.75 ? 'signal' : 'flight'; }
+    return { ball: [b.x, b.y, b.z], vel: [b.vx, b.vy, b.vz], phase, side, target: s ? s.land : null };
+  }
+
+  render() {
+    const { ctx, camera: cam, light, weather, brush: br, ball: b } = this, W = cam.W, H = cam.H;
+    this.pitch.render(cam, light, weather, this.time, this.glRatio);
+    ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0); ctx.clearRect(0, 0, W, H);
+    /* 地面の影 */
+    const inView = side => { const a = {}; return cam.project(side * 71, 0, 2, a) && a.x > -W * 0.6 && a.x < W * 1.6; };
+    const goals = this.goals.filter(g => inView(g.side)), umps = this.umpires.filter(u => inView(u.side));
+    goals.forEach(g => g.drawShadow(br)); umps.forEach(u => u.drawShadow(br)); this.flags.forEach(f => f.drawShadow(br)); this.ballView.drawShadow(br, b);
+    /* 奥から順に描く */
+    const vis = light.sunVisible(b.x - light.cur.sunDir[0] / light.cur.sunDir[2] * b.z, b.y - light.cur.sunDir[1] / light.cur.sunDir[2] * b.z), depth = (x, y) => (x - cam.px) * cam.F[0] + (y - cam.py) * cam.F[1];
+    const drawBall = () => { this.ballView.drawTrail(ctx, cam, light); this.ballView.draw(ctx, cam, light, b, vis); };
+    const items = [...umps.map(u => ({ d: depth(u.x, u.y), f: () => u.draw(br) })), ...this.flags.map(f => ({ d: depth(f.x, f.y), f: () => f.draw(br, weather) }))];
+    let bd = depth(b.x, b.y), inGoal = false;
+    for (const g of goals) {
+      const s = b.x * g.side > 0 ? g.slotOf(b, cam) : 3, gd = depth(g.side * 70.6, 0);
+      if (s === 1 || s === 2) inGoal = true; else if (b.x * g.side > 62) bd = s === 0 ? Math.max(bd, gd + 0.5) : Math.min(bd, gd - 0.5);
+      items.push({ d: gd, f: () => g.draw(br, s === 1 || s === 2 ? s : 0, drawBall) });
+    }
+    if (!inGoal) items.push({ d: bd, f: drawBall });
+    items.sort((p, q) => q.d - p.d).forEach(i => i.f());
+    this.particles.draw(br); this.kicker.draw(br);
+    weather.drawWind(ctx, cam, { x: b.x, y: b.y }, this.dt || 0, light); weather.drawSplashes(ctx, cam, W, H, this.dt || 0, light); weather.drawMist(ctx, cam, W, H, light); weather.drawRain(ctx, cam, W, H, light); this.drawLampGlow(W, H);
+  }
+
+  /** 照明塔のにじみ */
+  drawLampGlow(W, H) {
+    const { ctx, camera: cam, light } = this, k = light.cur.lamps, a = {}; if (k < 0.1) return;
+    ctx.save(); ctx.globalCompositeOperation = 'lighter';
+    for (const [x, y, z] of CONFIG.floods) {
+      if (!cam.project(x, y, z, a) || a.x < -300 || a.x > W + 300 || a.y < -300 || a.y > H + 300) continue;
+      const haze = clamp(light.cur.fogDen * 60, 0, 0.8), R = a.s * (24 + haze * 40), g = ctx.createRadialGradient(a.x, a.y, 0, a.x, a.y, R), c = v => `rgba(222,234,255,${(v * k).toFixed(3)})`;
+      g.addColorStop(0, c(0.75)); g.addColorStop(0.12, c(0.34)); g.addColorStop(0.4, c(0.09 + haze * 0.06)); g.addColorStop(1, c(0));
+      ctx.fillStyle = g; ctx.fillRect(a.x - R, a.y - R, R * 2, R * 2);
+      const s = ctx.createLinearGradient(a.x - R * 1.3, 0, a.x + R * 1.3, 0); s.addColorStop(0, c(0)); s.addColorStop(0.5, c(0.26)); s.addColorStop(1, c(0)); ctx.fillStyle = s; ctx.fillRect(a.x - R * 1.3, a.y - 1.2, R * 2.6, 2.4);
+    }
+    ctx.restore();
+  }
+}
+
+/* --------------------------------------------------------------------- */
+(async () => {
+  try { window.game = new GameEngine(); await window.game.start(); }
+  catch (err) {
+    console.error(err);
+    $('loadMsg').textContent = String(err.message).includes('WEBGL2') ? 'このブラウザでは WebGL2 が使えないため表示できません。Chrome・Edge・Firefox・Safari の最新版で、ハードウェアアクセラレーションを有効にして開いてください。' : '起動中にエラーが起きました: ' + err.message;
+  }
+})();
+</script>
+</body>
+</html>
