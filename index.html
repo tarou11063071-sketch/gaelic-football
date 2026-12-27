@@ -3,12 +3,12 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>Gaelic Football - Phase 4（試合・AI）</title>
+<title>Gaelic Football</title>
 <link rel="icon" href="data:,">
 <link rel="stylesheet" href="css/style.css">
 </head>
 <body>
-<div id="app" data-control="match">
+<div id="app" data-control="match" data-session="demo" data-style="watch" data-screen="title">
   <canvas id="glCanvas" aria-hidden="true"></canvas>
   <canvas id="fxCanvas" aria-label="ゲーリックフットボールのピッチ"></canvas>
   <div id="vignette"></div>
@@ -34,37 +34,22 @@
     <div><b id="windSpeed">0.0 m/s</b><span id="windLabel">風（画面基準の向き）</span></div>
   </div>
 
-  <aside id="panel" aria-label="設定">
-    <button id="panelToggle" type="button" aria-expanded="true" aria-controls="panelBody">設定</button>
+  <!-- 右上のクイックメニュー。普段はボタンだけを出す -->
+  <aside id="panel" class="closed" aria-label="クイックメニュー">
+    <div id="panelHead">
+      <button id="btnView" type="button" title="視点を切り替える"><kbd data-key="view">V</kbd>視点</button>
+      <button id="btnPause" type="button" title="一時停止"><kbd>Esc</kbd>ポーズ</button>
+      <button id="panelToggle" type="button" aria-expanded="false" aria-controls="panelBody">設定</button>
+    </div>
     <div id="panelBody">
-      <div class="row"><div class="lab">操作モード</div>
-        <div class="seg" data-group="control">
-          <button type="button" data-v="match">試合</button><button type="button" data-v="player">練習</button><button type="button" data-v="mouse">マウステスト</button>
+      <div class="row"><div class="lab">視点</div>
+        <div class="seg two" data-group="camera">
+          <button type="button" data-v="broadcast">ブロードキャスト</button><button type="button" data-v="endline">縦視点</button><button type="button" data-v="player">個人カメラ</button><button type="button" data-v="tactical">全体戦術</button>
         </div></div>
-      <div class="row match-only"><div class="lab">ルール</div>
-        <div class="seg" data-group="rules">
-          <button type="button" data-v="2026">2026年</button><button type="button" data-v="classic">クラシック</button>
-        </div></div>
-      <div class="row match-only"><div class="lab">相手の強さ</div>
-        <div class="seg" data-group="difficulty">
-          <button type="button" data-v="beginner">初級</button><button type="button" data-v="club">クラブ</button><button type="button" data-v="county">カウンティ</button><button type="button" data-v="all_ireland">全アイルランド</button>
-        </div></div>
-      <div class="row match-only"><div class="lab">自チームの戦術</div>
+      <div class="row match-only full-only"><div class="lab">自チームの戦術</div>
         <div class="seg" data-group="tactic">
-          <button type="button" data-v="attacking">攻撃的</button><button type="button" data-v="balanced">バランス</button><button type="button" data-v="counter">堅守速攻</button>
+          <button type="button" data-v="attacking">攻撃的</button><button type="button" data-v="balanced">バランス</button><button type="button" data-v="counter">カウンター</button>
         </div></div>
-      <div class="row match-only"><div class="lab"><span>人数</span><span>変えると最初から</span></div>
-        <div class="seg" data-group="size">
-          <button type="button" data-v="7">7人</button><button type="button" data-v="11">11人</button><button type="button" data-v="15">15人</button>
-        </div></div>
-      <div class="row match-only"><div class="lab"><span>前後半の長さ</span><span>変えると最初から</span></div>
-        <div class="seg" data-group="half">
-          <button type="button" data-v="1">1分</button><button type="button" data-v="3">3分</button><button type="button" data-v="5">5分</button><button type="button" data-v="10">10分</button>
-        </div></div>
-      <div class="pair match-only">
-        <button class="wide-btn" type="button" id="btnAuto" aria-pressed="false">観戦（CPU同士）</button>
-        <button class="wide-btn" type="button" id="btnRestart">最初から始める</button>
-      </div>
       <div class="row"><div class="lab">時間帯</div>
         <div class="seg" data-group="time">
           <button type="button" data-v="day">昼</button><button type="button" data-v="dusk">夕方</button><button type="button" data-v="night">ナイター</button>
@@ -75,10 +60,6 @@
         </div></div>
       <div class="row"><div class="lab"><span>風向き</span><output id="windDirOut">0°</output></div>
         <input id="windDir" type="range" min="0" max="355" step="5" aria-label="風向き"></div>
-      <div class="row"><div class="lab">カメラ</div>
-        <div class="seg" data-group="camera">
-          <button type="button" data-v="broadcast">ブロードキャスト</button><button type="button" data-v="overview">全体ビュー</button>
-        </div></div>
       <div class="row mouse-only"><div class="lab"><span>弾道の高さ（ホイールでも変更）</span><output id="loftOut">38°</output></div>
         <input id="loft" type="range" min="2" max="70" step="1" aria-label="弾道の高さ"></div>
       <div class="row mouse-only"><div class="lab"><span>カーブ（スピン）</span><output id="curveOut">なし</output></div>
@@ -111,19 +92,36 @@
   <div id="prompt" class="match-only" role="status"></div>
   <canvas id="minimap" class="match-only" aria-label="ミニマップ"></canvas>
   <div id="guide" class="player-only" aria-label="操作ガイド">
-    <span data-act="up down left right"><kbd>WASD</kbd>移動</span><span data-act="dash"><kbd>Shift</kbd>ダッシュ</span>
-    <span data-act="solo" data-need="ball"><kbd>E</kbd>ソロ</span><span data-act="bounce" data-need="ball"><kbd>Q</kbd>バウンス</span>
-    <span data-act="handpass" data-need="ball"><kbd>J</kbd>ハンドパス</span><span data-act="kick" data-need="ball"><kbd>K</kbd>キック（長押し）</span><span data-act="high" data-need="ball"><kbd>Space</kbd>ハイシュート（長押し）</span>
-    <span data-act="tackle" data-need="free"><kbd>L</kbd>タックル</span><span data-act="switch" data-need="free"><kbd>C</kbd>選手切替</span><span class="match-only" data-act="mark" data-need="mark"><kbd>M</kbd>マーク</span>
+    <span data-act="up down left right"><kbd>WASD</kbd>移動</span><span data-act="dash"><kbd data-key="dash">Shift</kbd>ダッシュ</span>
+    <span data-act="solo" data-need="ball"><kbd data-key="solo">E</kbd>ソロ</span><span data-act="bounce" data-need="ball"><kbd data-key="bounce">Q</kbd>バウンス</span>
+    <span data-act="handpass" data-need="ball" data-call="パス要求"><kbd data-key="handpass">J</kbd><span>ハンドパス</span></span><span data-act="kick" data-need="ball" data-call="パス要求"><kbd data-key="kick">K</kbd><span>キック（長押し）</span></span><span data-act="high" data-need="ball" data-call="シュート要求"><kbd data-key="high">Space</kbd><span>ハイシュート（長押し）</span></span>
+    <span data-act="tackle" data-need="free"><kbd data-key="tackle">L</kbd><span id="tackleName">タックル</span></span><span class="team-only" data-act="switch" data-need="free"><kbd data-key="switch">C</kbd>選手切替</span><span class="full-only" data-act="mark" data-need="mark"><kbd data-key="mark">M</kbd>マーク</span>
   </div>
-  <p id="hint" class="mouse-only"><span><kbd>ドラッグして離す</kbd>引いた方向の反対へキック</span><span class="pc"><kbd>ホイール</kbd>弾道の高さ</span><span class="pc"><kbd>右クリック</kbd>ボールを置く</span><span class="pc"><kbd>R</kbd>やり直す</span><span class="pc"><kbd>C</kbd>カメラ</span></p>
+  <p id="hint" class="mouse-only"><span><kbd>ドラッグして離す</kbd>引いた方向の反対へキック</span><span class="pc"><kbd>ホイール</kbd>弾道の高さ</span><span class="pc"><kbd>右クリック</kbd>ボールを置く</span><span class="pc"><kbd data-key="reset">R</kbd>やり直す</span><span class="pc"><kbd data-key="view">V</kbd>視点</span></p>
+
+  <!-- 個人操作の評価、シュートアウトとトレーニングの記録 -->
+  <div id="sideHud" class="match-only" aria-live="off"></div>
+  <!-- 視点を切り替えたときの名前 -->
+  <div id="viewName" role="status"></div>
+  <!-- 観戦の操作 -->
+  <div id="watchBar" class="match-only" aria-label="観戦の操作">
+    <div class="wb"><span>再生速度</span><div class="seg" data-group="speed"><button type="button" data-v="1">1.0x</button><button type="button" data-v="1.5">1.5x</button><button type="button" data-v="2">2.0x</button></div></div>
+    <div class="wb full-only"><span><b data-abbr="home">HOM</b> 戦術 <kbd>Z</kbd></span><div class="seg" data-group="tactic"><button type="button" data-v="attacking">攻撃的</button><button type="button" data-v="balanced">バランス</button><button type="button" data-v="counter">カウンター</button></div></div>
+    <div class="wb full-only"><span><b data-abbr="away">AWA</b> 戦術 <kbd>X</kbd></span><div class="seg" data-group="awayTactic"><button type="button" data-v="auto">自動</button><button type="button" data-v="attacking">攻撃的</button><button type="button" data-v="balanced">バランス</button><button type="button" data-v="counter">カウンター</button></div></div>
+    <div class="wb"><span>天候 <kbd>B</kbd></span><div class="seg" data-group="weather"><button type="button" data-v="clear">晴れ</button><button type="button" data-v="rain">雨</button><button type="button" data-v="fog">霧</button><button type="button" data-v="wind">強風</button></div></div>
+    <div class="wb"><span>時間帯 <kbd>N</kbd></span><div class="seg" data-group="time"><button type="button" data-v="day">昼</button><button type="button" data-v="dusk">夕方</button><button type="button" data-v="night">夜</button></div></div>
+    <button type="button" id="btnTake"><strong>TAKE CONTROL</strong><span>チーム操作に乱入 <kbd>T</kbd></span></button>
+  </div>
 
   <!-- ハーフタイムと試合終了の集計 -->
   <div id="overlay" class="match-only" role="dialog" aria-labelledby="ovTitle"><div class="ov-card">
     <h2 id="ovTitle">HALF TIME</h2><p id="ovSub"></p><div id="ovScore"></div>
     <table><tbody id="ovBody"></tbody></table>
-    <button type="button" id="ovAction">後半を始める</button><p id="ovNote"></p>
+    <div class="ov-actions"><button type="button" id="ovAction">後半を始める</button><button type="button" id="ovSecond" hidden>タイトルへ</button></div><p id="ovNote"></p>
   </div></div>
+
+  <!-- タイトル、設定、カスタマイズ、ポーズ、トーナメント表。中身は js/ui/MenuUI.js が作る -->
+  <div id="menu" hidden></div>
 
   <div id="loading"><h1>Gaelic Football</h1><div id="bar"><div></div></div><p id="loadMsg">芝を生成しています</p></div>
 </div>
@@ -135,6 +133,7 @@
 <script src="js/graphics/LightingSystem.js"></script>
 <script src="js/engine/WeatherSystem.js"></script>
 <script src="js/engine/Camera.js"></script>
+<script src="js/storage/SettingsStorage.js"></script>
 <script src="js/graphics/PitchShaders.js"></script>
 <script src="js/graphics/PitchRenderer.js"></script>
 <script src="js/graphics/Brush.js"></script>
@@ -150,6 +149,9 @@
 <script src="js/engine/ScoreJudge.js"></script>
 <script src="js/rules/RuleEngine.js"></script>
 <script src="js/rules/MatchManager.js"></script>
+<script src="js/modes/TournamentManager.js"></script>
+<script src="js/modes/ShootoutMode.js"></script>
+<script src="js/modes/TrainingMode.js"></script>
 <script src="js/ai/FormationManager.js"></script>
 <script src="js/ai/AIController.js"></script>
 <script src="js/ai/GoalkeeperAI.js"></script>
@@ -158,6 +160,7 @@
 <script src="js/input/KickController.js"></script>
 <script src="js/ui/BroadcastUI.js"></script>
 <script src="js/ui/UIPanel.js"></script>
+<script src="js/ui/MenuUI.js"></script>
 <script src="js/engine/GameEngine.js"></script>
 <script src="js/main.js"></script>
 </body>

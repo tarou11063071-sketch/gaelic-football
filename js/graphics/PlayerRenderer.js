@@ -26,11 +26,14 @@ class PlayerRenderer {
   /** ユニフォームと、選手ごとに決まる肌・髪・靴 */
   look(p) {
     let l = this.looks.get(p); if (l) return l;
-    const team = p.team === 'ref' ? CONFIG.referee : CONFIG.teams[p.team], kit = p.role === 'GK' ? team.gkKit : team.kit, [skin, hair, style, boots, glove] = PlayerRenderer.features(p);
+    const team = p.team === 'ref' ? CONFIG.referee : CONFIG.teams[p.team], kit = p.kit || (p.role === 'GK' ? team.gkKit : team.kit), [skin, hair, style, boots, glove] = PlayerRenderer.features(p);
     l = { pattern: kit.pattern, skin: hexLinear(skin), hair: hexLinear(hair), style, boots: hexLinear(boots), hand: hexLinear(glove || skin) };
     for (const k of ['main', 'sub', 'shorts', 'socks', 'trim']) l[k] = hexLinear(kit[k]);
-    this.looks.set(p, l); return l;
+    const light = l.main[0] * 0.2126 + l.main[1] * 0.7152 + l.main[2] * 0.0722 > 0.34; l.number = light ? [0.012, 0.018, 0.045] : [0.90, 0.90, 0.88];   // 背番号は地色と逆の明るさ
+    l.sleeve = kit.pattern === 'shoulders' ? l.sub : l.main; this.looks.set(p, l); return l;
   }
+  /** チームの色を変えたら、覚えている見た目を捨てる */
+  refresh() { this.looks = new WeakMap(); }
   /** 6 人目からは、5 人分の部品を組み合わせて変化をつける */
   static features(p) { const T = LOOKS[p.team] || LOOKS.home, n = T.length, i = p.lookIndex, at = (k, c) => T[k % n][c]; return i < n ? T[i] : [at(i * 2 + 1, 0), at(i * 3 + (i / n | 0), 1), at(i + (i / n | 0) * 2, 2), at(i * 4 + 1, 3), at(i + (i / n | 0), 4)]; }
 
@@ -150,7 +153,7 @@ class PlayerRenderer {
     } }));
     parts.push({ d: d0 + 0.01, f: () => { limb(...J.pelvis, 0.108, 0.108, L.shorts); this.torso(br, p, J, L, F, vis, a.s, d0); } });
     J.arms.forEach(g => parts.push({ d: (depth(g.elb) + depth(g.hand)) / 2 - 0.02, f: () => {
-      const hem = mix3(g.sh, g.elb, 0.72); limb(g.elb, g.hand, 0.043, 0.034, L.skin); limb(g.sh, g.elb, 0.056, 0.044, L.skin); limb(g.sh, hem, 0.074, 0.064, L.main); limb(mix3(g.sh, g.elb, 0.62), hem, 0.066, 0.066, L.trim, false); br.sphere(...W(g.hand), 0.047, L.hand, vis);
+      const hem = mix3(g.sh, g.elb, 0.72); limb(g.elb, g.hand, 0.043, 0.034, L.skin); limb(g.sh, g.elb, 0.056, 0.044, L.skin); limb(g.sh, hem, 0.074, 0.064, L.sleeve); limb(mix3(g.sh, g.elb, 0.62), hem, 0.066, 0.066, L.trim, false); br.sphere(...W(g.hand), 0.047, L.hand, vis);
     } }));
     parts.push({ d: d0 - 0.06 - 0.10 * Math.max(0, -(F.c * cam.F[0] + F.s * cam.F[1]) * J.up[1]), f: () => this.head(br, J, L, F, vis) });
     if (p.action && p.action.type === 'card') { const h = J.arms[1].hand, c = { yellow: [0.95, 0.72, 0.02], red: [0.80, 0.02, 0.02], black: [0.012, 0.012, 0.014] }[p.action.color]; parts.push({ d: depth(h) - 0.05, f: () => { const o = W([h[0], h[1], h[2] + 0.10]), k = cam.R; br.poly([[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([i, j]) => [o[0] + k[0] * i * 0.055, o[1] + k[1] * i * 0.055, o[2] + j * 0.08]), light.css(c, -cam.F[0], -cam.F[1], 0.4, 1, a.d)); } }); }
@@ -184,14 +187,26 @@ class PlayerRenderer {
           br.poly(pts, light.css(col, R[0] * sn + N[0] * cs, R[1] * sn + N[1] * cs, 0.15, vis, dist));
         }
       };
+      /** 高さが角度に沿って変わる帯。タスキ掛けに使う。f(w) = その角度での帯の中心の高さ */
+      const belt = (w0, w1, f, half, col) => {
+        const cuts = 10; for (let i = 0; i < cuts; i++) {
+          const x0 = lerp(w0, w1, i / cuts), x1 = lerp(w0, w1, (i + 1) / cuts), w = (x0 + x1) / 2; if (Math.abs(wrapAngle(w - centre)) > 1.62) continue;
+          const sn = Math.sin(w), cs = Math.cos(w); br.poly([surf(x0, f(x0) - half), surf(x1 + 0.02, f(x1) - half), surf(x1 + 0.02, f(x1) + half), surf(x0, f(x0) + half)], light.css(col, R[0] * sn + N[0] * cs, R[1] * sn + N[1] * cs, 0.15, vis, dist));
+        }
+      };
       if (L.pattern === 'stripes') { for (const w of [0.62, 1.42, 2.22]) for (const s of [-1, 1]) patch(s * w - 0.13, s * w + 0.13, -0.06, 0.53, L.sub); }
+      else if (L.pattern === 'hoops') { for (const h of [0.02, 0.17, 0.32, 0.47]) patch(-Math.PI, Math.PI - 0.001, h, h + 0.075, L.sub); }
+      else if (L.pattern === 'sash') { belt(-1.6, 1.6, w => 0.235 - w * 0.19, 0.058, L.sub); belt(Math.PI - 1.6, Math.PI + 1.6, w => 0.235 + (w - Math.PI) * 0.19, 0.058, L.sub); patch(-Math.PI, Math.PI - 0.001, -0.05, -0.02, L.sub); }   // 右肩から左腰へ。背中も同じ肩からつながる
+      else if (L.pattern === 'shoulders') { patch(-Math.PI, Math.PI - 0.001, 0.405, 0.545, L.sub); patch(-Math.PI, Math.PI - 0.001, -0.05, -0.02, L.sub); }
+      else if (L.pattern === 'solid') patch(-Math.PI, Math.PI - 0.001, -0.05, -0.025, L.sub);
       else { patch(-Math.PI, Math.PI - 0.001, 0.395, 0.455, L.sub); patch(-Math.PI, Math.PI - 0.001, -0.05, -0.02, L.sub); }
+      if (['stripes', 'hoops', 'sash'].includes(L.pattern)) patch(Math.PI - 0.95, Math.PI + 0.95, 0.05, 0.385, L.main);   // 背番号が読めるように、下を地色にする
       patch(-Math.PI, Math.PI - 0.001, 0.525, 0.58, L.trim);  // 襟
       /* 背番号: 背中の面に沿って変形させる */
       const c = {}, r = {}, u = {}, back = surf(Math.PI, 0.22), k = 0.5;
       if (Vf < -0.12 && scale > 14 && cam.project(...back, c) && cam.project(back[0] + R[0] * k, back[1] + R[1] * k, back[2] + R[2] * k, r) && cam.project(back[0] + Uw[0] * k, back[1] + Uw[1] * k, back[2] + Uw[2] * k, u)) {
         const m = 0.0029 / k; ctx.transform((r.x - c.x) * m, (r.y - c.y) * m, -(u.x - c.x) * m, -(u.y - c.y) * m, c.x, c.y);
-        ctx.font = '700 100px "Avenir Next Condensed","Bahnschrift","Roboto Condensed","Arial Narrow",sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillStyle = light.css([0.90, 0.90, 0.88], -N[0], -N[1], 0.25, vis, dist, clamp((-Vf - 0.12) * 4, 0, 1)); ctx.fillText(p.number, 0, 4);
+        ctx.font = '700 100px "Avenir Next Condensed","Bahnschrift","Roboto Condensed","Arial Narrow",sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillStyle = light.css(L.number, -N[0], -N[1], 0.25, vis, dist, clamp((-Vf - 0.12) * 4, 0, 1)); ctx.fillText(p.number, 0, 4);
       }
     }
     ctx.restore();
@@ -264,5 +279,29 @@ class PlayerRenderer {
     if (p.hasBall && p.lastPlayAction === 'bounce') {
       y += h + 5; ctx.font = '700 10px "Avenir Next","Segoe UI",system-ui,sans-serif'; const t = 'SOLO NEXT', tw = ctx.measureText(t).width + 12; ctx.fillStyle = `rgba(${HUD.amber},.95)`; box(a.x - tw / 2, y, tw, 15, 3); ctx.fillStyle = '#1b1205'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText(t, a.x, y + 8);
     }
+  }
+
+  /* ----- 個人操作の目印 ----- */
+  /** 担当エリアの円と、そこへ向かう足元の矢印。zone = { x, y, d, inside } */
+  drawZone(br, p, zone, time) {
+    const R = CONFIG.rating.zoneRadius, k = zone.inside ? 0.30 : 0.62; this.band(br, zone.x, zone.y, R - 0.28, R, 0, TAU, `rgba(${HUD.amber},${k})`);
+    if (zone.inside) return; const a = Math.atan2(zone.y - p.y, zone.x - p.x), c = Math.cos(a), s = Math.sin(a), slide = (time * 1.6) % 1, at = (f, r) => [p.x + c * f + s * r, p.y + s * f - c * r, 0.01];
+    for (let i = 0; i < 3; i++) { const f = 1.7 + (i + slide) * 0.75, o = Math.sin(clamp((i + slide) / 3, 0, 1) * Math.PI); br.poly([at(f, -0.42), at(f + 0.42, 0), at(f, 0.42), at(f + 0.20, 0.42), at(f + 0.62, 0), at(f + 0.20, -0.42)], `rgba(${HUD.amber},${(0.95 * o).toFixed(2)})`); }
+  }
+  /** 頭上の「パス要求」「シュート要求」の吹き出し */
+  drawCall(br, p, time) {
+    const { ctx, cam } = br, a = {}; if (!cam.project(p.x, p.y, 2.25, a)) return; const text = p.request.kind === 'pass' ? 'CALL FOR PASS' : 'SHOOT!', col = p.request.kind === 'pass' ? HUD.cyan : HUD.amber, up = Math.abs(Math.sin(time * 6)) * 4;
+    ctx.font = '700 13px "Avenir Next Condensed","Bahnschrift","Arial Narrow",system-ui,sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; const w = ctx.measureText(text).width + 20, h = 24, x = a.x - w / 2, y = a.y - h - 11 - up;
+    ctx.fillStyle = `rgba(${col},.96)`; ctx.beginPath(); ctx.roundRect ? ctx.roundRect(x, y, w, h, 4) : ctx.rect(x, y, w, h); ctx.fill(); ctx.beginPath(); ctx.moveTo(a.x - 6, y + h - 0.5); ctx.lineTo(a.x + 6, y + h - 0.5); ctx.lineTo(a.x, y + h + 7); ctx.fill();
+    ctx.fillStyle = '#0d1512'; ctx.fillText(text, a.x, y + h / 2 + 0.5);
+  }
+  /** ボールが画面の外にあるとき、その方向を画面の端に示す。safe = { l, r, t, b } 文字の表示と重ならない余白 */
+  drawBallPointer(br, b, p, safe) {
+    const { ctx, cam } = br, dx = b.x - cam.px, dy = b.y - cam.py, dz = b.z - cam.pz, f = dx * cam.F[0] + dy * cam.F[1] + dz * cam.F[2], r = dx * cam.R[0] + dy * cam.R[1], u = dx * cam.U[0] + dy * cam.U[1] + dz * cam.U[2], a = {};
+    const L = safe.l, R = cam.W - safe.r, T = safe.t, B = cam.H - safe.b; if (f > 0.6 && cam.project(b.x, b.y, b.z, a) && a.x > L - 30 && a.x < R + 30 && a.y > 10 && a.y < cam.H - 10) return;
+    let vx = r, vy = f > 0.6 ? -u : Math.max(Math.abs(r) * 0.4, -f); const n = Math.hypot(vx, vy) || 1; vx /= n; vy /= n; const cx = (L + R) / 2, cy = (T + B) / 2, t = Math.min(Math.abs(vx) > 1e-3 ? (R - L) / 2 / Math.abs(vx) : 1e9, Math.abs(vy) > 1e-3 ? (B - T) / 2 / Math.abs(vy) : 1e9), x = cx + vx * t, y = cy + vy * t, g = Math.atan2(vy, vx);
+    ctx.save(); ctx.translate(x, y); ctx.fillStyle = 'rgba(8,14,11,.78)'; ctx.beginPath(); ctx.arc(0, 0, 22, 0, TAU); ctx.fill(); ctx.strokeStyle = `rgba(${HUD.amber},.95)`; ctx.lineWidth = 2; ctx.stroke();
+    ctx.save(); ctx.rotate(g); ctx.fillStyle = `rgba(${HUD.amber},1)`; ctx.beginPath(); ctx.moveTo(33, 0); ctx.lineTo(24, -7.5); ctx.lineTo(24, 7.5); ctx.fill(); ctx.restore();
+    ctx.fillStyle = '#ffffff'; ctx.beginPath(); ctx.arc(0, -5, 5, 0, TAU); ctx.fill(); ctx.font = '700 11px "Avenir Next Condensed","Bahnschrift","Arial Narrow",system-ui,sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText(Math.round(Math.hypot(b.x - p.x, b.y - p.y)) + 'm', 0, 9.5); ctx.restore();
   }
 }

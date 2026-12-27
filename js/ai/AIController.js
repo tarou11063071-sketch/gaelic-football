@@ -31,8 +31,8 @@ class AIController {
     this.scanT = 0; this.bx = 0; this.by = 0; this.path = []; this.owner = null; this.attack = { home: false, away: false }; this.jobs = new Map(); this.looseT = 0; this.keeper.reset();
   }
   skill(team) { const D = CONFIG.ai.difficulty, d = D[this.e.difficulty]; return team === 'away' ? d : D[d.mates]; }
-  /** 自チームは画面で選んだ戦術。CPU は点差で変える */
-  tactic(team) { const T = CONFIG.ai.tactic, m = this.e.match; if (team === 'home') return T[this.e.tactic]; const lead = m.score('away').total - m.score('home').total; return T[lead >= 4 ? 'counter' : lead <= -3 ? 'attacking' : 'balanced']; }
+  /** 自チームは画面で選んだ戦術。相手は 'auto' なら点差で変える */
+  tactic(team) { const T = CONFIG.ai.tactic, m = this.e.match; if (team === 'home') return T[this.e.tactic]; if (T[this.e.awayTactic]) return T[this.e.awayTactic]; const lead = m.score('away').total - m.score('home').total; return T[lead >= 4 ? 'counter' : lead <= -3 ? 'attacking' : 'balanced']; }
   foes(p) { return p.team === 'home' ? this.e.away : this.e.home; }
   mates(p) { return p.team === 'home' ? this.e.home : this.e.away; }
   static nearest(list, x, y, skip) { let best = null, d = 1e9; for (const o of list) { if (o === skip) continue; const q = Math.hypot(o.x - x, o.y - y); if (q < d) { d = q; best = o; } } return { p: best, d }; }
@@ -54,13 +54,13 @@ class AIController {
 
   /* ----- チーム全体の割り当て ----- */
   scan() {
-    const e = this.e, m = e.match, b = e.ball, sp = m.sp, holder = b.carriedBy && b.carriedBy.team !== 'ref' ? b.carriedBy : null, f = m.rules.flight; this.jobs.clear();
+    const e = this.e, m = e.match, b = e.ball, sp = m.sp, holder = b.carriedBy && b.carriedBy.team !== 'ref' ? b.carriedBy : null, f = m.rules.flight; this.jobs.clear(); if (m.scripted) return;                 // 立ち位置が決まっているモードでは、割り当てをしない
     this.owner = sp ? sp.team : holder ? holder.team : f && f.kind !== 'loose' && !f.opp && !f.own ? f.team : null;
     if (this.owner) { this.attack[this.owner] = true; this.attack[otherTeam(this.owner)] = false; }
     this.looseT = holder || sp ? 0 : this.looseT + 0.1; if (!holder && !sp) this.predict(); else this.path.length = 0;
     for (const team of ['home', 'away']) {
       const list = e[team], free = new Set(); if (holder) free.add(holder); for (const p of list) if (e.humanControls(p)) free.add(p);
-      if (m.rules.on.numbers) this.fm.assignLocks(list, free, m.rules.required(list.length)); else for (const p of list) this.fm.locks.delete(p);
+      if (m.full && m.rules.on.numbers) this.fm.assignLocks(list, free, m.rules.required(list.length)); else for (const p of list) this.fm.locks.delete(p);
       if (sp) continue;
       if (!holder && m.state === 'PLAYING') this.assignChase(team, list);
       else if (holder && holder.team !== team) this.assignDefence(team, list, holder);
@@ -116,6 +116,7 @@ class AIController {
   /* ----- 個人の判断 ----- */
   think(p) {
     const e = this.e, m = e.match, d = e.dir[p.team], sp = m.sp;
+    const fixed = m.spotFor(p); if (fixed) { p.target = fixed; return; }
     if (p.isKeeper && this.keeper.think(p)) return;
     if (m.state !== 'PLAYING' || m.finishing !== null) { p.target = sp ? this.setPieceSpot(p, sp) : this.idleSpot(p); return; }
     if (p.hasBall) { this.decide(p); return; }
@@ -159,6 +160,7 @@ class AIController {
     const G = RuleEngine.goalDist(p.x, p.y, d), X = CONFIG.pitch.hx - p.x * d, ang = Math.atan2(Math.abs(p.y), X), left = m.halfLength - m.clock, score = { me: m.score(p.team).total, you: m.score(otherTeam(p.team)).total }, urgent = m.timeUp || left < 5;
     if (m.offer && m.offer.player === p && (G < 45 || press) && Math.random() < S.mark) { m.declareMark(p); return; }
     if (p.holdTime < (press ? 0.16 : 0.34)) return;
+    if (this.answer(p, S, d, foes, G, ang, X)) return;
     /* シュート: 得られる点の見込みで選ぶ */
     const clear = this.frontSpace(p, foes, Math.atan2(-p.y, X * d)), lane = this.laneRisk(p, CONFIG.pitch.hx * d, 0, foes.filter(o => !o.isKeeper)), err = S.shotErr * (press ? 1.55 : 1), need = 0.70 - (press ? 0.20 : 0) - Math.min(p.holdTime, 5) * 0.035 - (urgent ? 0.5 : 0) - (G < 24 ? 0.12 : 0);
     if (G < 52 && ang < 1.25 && X > 1.5) {
@@ -173,6 +175,20 @@ class AIController {
     const eager = press ? 1 : clamp(0.55 * S.pass + p.holdTime * 0.18, 0, 0.98);
     if (press || this.chance(eager, S)) { const best = this.bestPass(p, S, T, d, foes), bar = press ? (best && best.hand ? 0.08 : 0.42) : p.holdTime > 3 ? 0.40 : 0.70; if (best && best.s > bar) { this.planPass(p, best, S); return; } }
     if (X < 5 && ang > 1.1 && G < 30) { const best = this.bestPass(p, S, T, d, foes); if (best) { this.planPass(p, best, S); return; } }
+  }
+  /** 操作中の味方からの要求 (パス / シュート)。無ければ null */
+  asked(p) { const a = this.e.active; return this.e.style === 'pro' && p.team === 'home' && a !== p && a.request && this.e.home.includes(a) ? a : null; }
+  /** 要求に応える。応えたら true */
+  answer(p, S, d, foes, G, ang, X) {
+    const a = this.asked(p); if (!a) return false;
+    if (a.request.kind === 'pass') { const best = this.passTo(p, a, foes, d); if (!best) return false; a.request = null; this.planPass(p, best, S); return true; }
+    if (G > 54 || ang > 1.3 || X < 1.5) return false; a.request = null; const err = S.shotErr * (AIController.nearest(foes, p.x, p.y).d < 2.5 ? 1.4 : 1);
+    if (G <= 18 && ang < 0.98 && this.laneRisk(p, CONFIG.pitch.hx * d, 0, foes.filter(o => !o.isKeeper)) < 0.6) this.planGoal(p, S, d); else this.planPoint(p, S, d, err); return true;
+  }
+  /** 特定の味方へのパス。出せない場所なら null */
+  passTo(p, m, foes, d) {
+    const D = Math.hypot(m.x - p.x, m.y - p.y); if (D < 2 || D > 48 || RuleEngine.inRect(m.x, m.y, d, CONFIG.pitch.smallRect)) return null;
+    const risk = this.laneRisk(p, m.x, m.y, foes); if (risk > 0.93 && D < 9) return null; return { p: m, s: 1, hand: D <= 9 || (D <= 15 && risk < 0.6), D };   // 通り道を塞がれていたら、山なりのキックで越す
   }
   frontSpace(p, foes, dir) { let best = 12; for (const o of foes) { const dx = o.x - p.x, dy = o.y - p.y, q = Math.hypot(dx, dy); if (q < best && Math.abs(wrapAngle(Math.atan2(dy, dx) - dir)) < 0.6) best = q; } return best; }
 
@@ -206,6 +222,7 @@ class AIController {
   kickPass(p, m, S, x0, y0, z0, precise) {
     const D = Math.hypot(m.x - x0, m.y - y0), elev = lerp(0.40, 0.62, clamp((D - 14) / 34, 0, 1)); let tx = m.x, ty = m.y, k = null;
     for (let i = 0; i < 2; i++) { k = KickSolver.aim(this.e.weather, x0, y0, z0, tx, ty, 1.25, elev, 5); tx = clamp(m.x + m.vx * k.t * 0.7, -CONFIG.pitch.hx + 2, CONFIG.pitch.hx - 2); ty = clamp(m.y + m.vy * k.t * 0.7, -CONFIG.pitch.hy + 2, CONFIG.pitch.hy - 2); }
+    if (this.e.style === 'pro' && m === this.e.active) this.e.nextReceiver = m;               // 個人操作の選手が受け手なら、走り込みを手伝う
     if (!precise) { k.az += gauss() * S.passErr * 0.8 * Math.PI / 180; k.v *= 1 + gauss() * S.powerErr; } return p.startKick('kick', KickSolver.launch(k, 5), clamp((k.v - 12) / 20, 0.1, 1));
   }
   /** クロスバーの上を狙うシュート */
@@ -279,7 +296,7 @@ class AIController {
     if (d === side && RuleEngine.inRect(t.x, t.y, side, P.smallRect, 0.8)) t.x = side * (P.hx - 6); return this.fm.clamp(p, t, d);
   }
   /** キッカーが、ボールの後ろへ走る */
-  toSpot(p, sp) { if (sp.ready) { p.intent = { x: 0, y: 0, dash: false }; return; } const g = this.e.match.aimAngle(sp); this.steer(p, { x: sp.x - Math.cos(g) * 0.95, y: sp.y - Math.sin(g) * 0.95 }, 1.3, 0.2); }
+  toSpot(p, sp) { if (sp.ready) { p.intent = sp.lean || { x: 0, y: 0, dash: false }; return; } const g = this.e.match.aimAngle(sp); this.steer(p, { x: sp.x - Math.cos(g) * 0.95, y: sp.y - Math.sin(g) * 0.95 }, 1.3, 0.2); }
   /** 反則の直後、待たずにソロ＆ゴーで始めるか */
   quickFree(sp) {
     const m = this.e.match, S = this.skill(sp.team), d = this.e.dir[sp.team]; if (!m.canGo || !this.enabled || sp.placed || sp.t < 0.36) return false;
@@ -288,9 +305,11 @@ class AIController {
   /** 自分の番を待つべきか: キックアウトで、味方がまだアークの中に残っている */
   shouldWait(sp) { if (sp.type !== 'KICKOUT') return false; const side = -this.e.dir[sp.team], R = this.e.match.rules.on.longKickout ? CONFIG.pitch.arcRadius : 21; return this.e[sp.team].some(p => !p.isKeeper && RuleEngine.goalDist(p.x, p.y, side) < R && Math.abs(p.y) < 16); }
   takeSetPiece(sp) {
-    const e = this.e, m = e.match, p = sp.taker, S = this.skill(sp.team), d = e.dir[sp.team], G = RuleEngine.goalDist(sp.x, sp.y, d), err = S.shotErr * 0.8, z = e.ball.r;
-    if (sp.type === 'KICKOUT') { this.keeper.kickout(p, S); return; }
-    if (sp.type === 'PENALTY') { this.shootLow(p, S, d, sp.x, sp.y, z, Math.random() < 0.5 ? 1 : -1); return; }
+    const e = this.e, m = e.match, p = sp.taker, S = this.skill(sp.team), d = e.dir[sp.team], G = RuleEngine.goalDist(sp.x, sp.y, d), err = S.shotErr * 0.8 + (m.scripted ? 0.6 : 0), z = e.ball.r;
+    const a = this.asked(p), ask = a && a.request.kind === 'pass' && sp.type !== 'PENALTY' ? a : null, gap = ask ? Math.hypot(ask.x - sp.x, ask.y - sp.y) : 0;
+    if (sp.type === 'KICKOUT') { const to = ask && gap < 58 && (!m.rules.on.longKickout || RuleEngine.goalDist(ask.x, ask.y, -d) >= 41.5) ? ask : null; if (to) { to.request = null; e.nextReceiver = to; } this.keeper.kickout(p, S, to); return; }
+    if (ask && gap > 7 && gap < 50) { ask.request = null; this.kickPass(p, ask, S, sp.x, sp.y, z); return; }
+    if (sp.type === 'PENALTY') { this.shootLow(p, S, d, sp.x, sp.y, z, sp.corner || (Math.random() < 0.5 ? 1 : -1)); return; }
     if (G < 56 && (sp.type === 'FORTY_FIVE' || m.lastKick || this.makeChance(sp.x, sp.y, d, err) > (sp.type === 'SIDELINE' ? 0.5 : 0.3))) { this.shootHigh(p, err, S.powerErr, d, sp.x, sp.y, z); return; }
     if (sp.type === 'FREE_KICK' && this.enabled && m.canGo && Math.random() < S.solo && m.soloAndGo(p)) return;
     const best = this.bestPass(p, S, this.tactic(sp.team), d, this.foes(p), 46), mate = best && best.p || AIController.nearest(this.mates(p).filter(q => !q.isKeeper), sp.x + d * 25, sp.y * 0.6, p).p;

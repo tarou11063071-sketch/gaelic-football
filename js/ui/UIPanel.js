@@ -1,27 +1,30 @@
 'use strict';
 /* ---------------------------------------------------------------------
-   UIPanel  (得点・風・テスト用コントロール・通知)
+   UIPanel  (右上のクイックメニュー・観戦の操作・キーガイド・風・練習の得点と通知)
    --------------------------------------------------------------------- */
 class UIPanel {
   constructor(engine) {
     this.e = engine; const e = engine;
-    document.querySelectorAll('.seg').forEach(seg => seg.addEventListener('click', ev => { const b = ev.target.closest('button'); if (b) e.set(seg.dataset.group, b.dataset.v); }));
+    document.querySelectorAll('.seg').forEach(seg => seg.addEventListener('click', ev => { const b = ev.target.closest('button'); if (b) { e.choose(seg.dataset.group, b.dataset.v); if (ev.detail > 0) b.blur(); } }));
     $('panelToggle').addEventListener('click', () => this.togglePanel());
     $('loft').addEventListener('input', ev => e.kicker.setLoft(+ev.target.value)); $('curve').addEventListener('input', ev => e.kicker.setCurve(ev.target.value / 100));
     $('windDir').addEventListener('input', ev => { e.weather.dir = ev.target.value * Math.PI / 180; this.syncWind(); });
     $('spots').addEventListener('click', ev => { const b = ev.target.closest('button'); if (b) e.placeSpot(+b.dataset.d, +b.dataset.a); });
     $('btnSide').addEventListener('click', () => { e.setSide(-e.side); this.syncSide(); e.placeSpot(e.spot.d, e.spot.a); });
-    $('btnAuto').addEventListener('click', () => e.setAutoPlay(!e.autoPlay)); $('btnRestart').addEventListener('click', () => { if (e.matchMode) e.match.start(); });
+    $('btnView').addEventListener('click', () => e.nextView()); $('btnPause').addEventListener('click', () => e.pause(true)); $('btnTake').addEventListener('click', ev => { ev.currentTarget.blur(); e.takeControl(); });
     $('btnPlace').addEventListener('click', () => this.setPlacing(!e.kicker.placing));
     $('btnPreview').addEventListener('click', () => { const v = e.kicker.preview = !e.kicker.preview; $('btnPreview').setAttribute('aria-pressed', v); $('btnPreview').textContent = '弾道予測 ' + (v ? '表示' : '非表示'); });
     $('btnReset').addEventListener('click', () => e.resetBall());
-    $('btnSound').addEventListener('click', () => { e.sound.unlock(); e.sound.setMuted(!e.sound.isMuted); this.syncSound(); if (!e.sound.isMuted) e.sound.playSoloBounce(); });
+    $('btnSound').addEventListener('click', () => { e.sound.unlock(); e.sound.setMuted(!e.sound.isMuted); e.store.data.audio.muted = e.sound.isMuted; e.store.save(); this.syncSound(); if (!e.sound.isMuted) e.sound.playSoloBounce(); });
     $('btnDummy').addEventListener('click', () => e.giveToOpponent());
     /* マウスで触ったあとにフォーカスが残ると、Space や Tab が選手操作に届かなくなる */
     $('panel').addEventListener('click', ev => { if (ev.detail > 0) ev.target.blur(); }); $('panel').addEventListener('change', ev => { if (ev.target.type === 'range' && e.playerMode) ev.target.blur(); });
-    this.keyEls = [...document.querySelectorAll('#guide [data-act]')].map(el => ({ el, acts: el.dataset.act.split(' '), need: el.dataset.need }));
-    if (innerWidth <= 900 || innerHeight <= 520) this.togglePanel();
+    this.keyEls = [...document.querySelectorAll('#guide [data-act]')].map(el => ({ el, acts: el.dataset.act.split(' '), need: el.dataset.need, call: el.dataset.call, label: el.dataset.call && el.querySelector('span'), text: el.dataset.call && el.querySelector('span').textContent }));
+    this.safe = { l: 40, r: 40, t: 40, b: 40 }; this.syncKeys();
   }
+  /** 割り当てたキーの名前を、画面の案内へ書き込む */
+  syncKeys() { document.querySelectorAll('[data-key]').forEach(el => { el.textContent = keyName(el.dataset.key); }); }
+  closePanel() { if (!$('panel').classList.contains('closed')) this.togglePanel(); }
   togglePanel() { const c = $('panel').classList.toggle('closed'); $('panelToggle').setAttribute('aria-expanded', !c); this.e.resize(); }
   setPlacing(v) { this.e.kicker.placing = v; $('btnPlace').setAttribute('aria-pressed', v); if (v && innerWidth <= 900 && !$('panel').classList.contains('closed')) this.togglePanel(); }
   syncGroup(g, v) { document.querySelectorAll(`.seg[data-group="${g}"] button`).forEach(b => b.setAttribute('aria-pressed', b.dataset.v === v)); }
@@ -33,22 +36,23 @@ class UIPanel {
   foulToast(title, sub) { const f = $('foul'); f.querySelector('strong').textContent = title; f.querySelector('em').textContent = sub; f.classList.remove('show'); void f.offsetWidth; f.classList.add('show'); this.foulUntil = performance.now() + 2200; }
   hideFoul() { this.foulUntil = 0; $('foul').classList.remove('show'); }
   syncSide() { $('btnSide').textContent = '狙うゴール：' + (this.e.side > 0 ? '右' : '左'); }
-  syncAuto() { $('btnAuto').setAttribute('aria-pressed', this.e.autoPlay); $('app').classList.toggle('watching', this.e.autoPlay); this.layout(); }
+  syncAuto() { $('app').classList.toggle('watching', this.e.autoPlay); this.layout(); }
   syncSound() { const m = this.e.sound.isMuted; $('btnSound').setAttribute('aria-pressed', !m); $('btnSound').textContent = 'サウンド ' + (m ? 'OFF' : 'ON'); }
-  /** キーガイドがパネルやミニマップの下まで伸びる幅では、その高さのぶん上へずらす */
+  /** キーガイド (観戦中は操作バー) がパネルやミニマップの下まで伸びる幅では、その高さのぶん上へずらす */
   layout() {
-    const s = $('app').style, set = (k, v) => s.setProperty(k, Math.ceil(v) + 'px'); set('--guide-h', 0); set('--map-b', 0); const g = $('guide').getBoundingClientRect(), p = $('panel').getBoundingClientRect(), m = $('minimap').getBoundingClientRect();
+    const s = $('app').style, set = (k, v) => s.setProperty(k, Math.ceil(v) + 'px'); set('--guide-h', 0); set('--map-b', 0); const g = $(this.e.matchMode && this.e.autoPlay ? 'watchBar' : 'guide').getBoundingClientRect(), p = $('panel').getBoundingClientRect(), m = $('minimap').getBoundingClientRect();
     if (g.width > 0 && g.right > p.left) set('--guide-h', g.height + 8);
     if (g.width > 0 && m.width > 0 && g.right > m.left - 8) set('--map-b', g.height + 8);
     /* 操作案内がミニマップに重なる幅では、左へ寄せる。寄せる幅も無ければ、ミニマップの上へ出す */
     const q = $('minimap').getBoundingClientRect(), cx = parseFloat(s.getPropertyValue('--cx')) || innerWidth / 2, tight = q.width > 0 && cx + Math.min(310, cx - 14) > q.left - 10, shift = tight && q.left > 420;
-    s.setProperty('--prompt-x', shift ? q.left / 2 + 'px' : 'var(--cx, 50%)'); s.setProperty('--prompt-w', shift ? q.left - 24 + 'px' : 'calc(var(--cx, 50vw) * 2 - 28px)'); set('--prompt-b', tight && !shift ? innerHeight - q.top + 8 : g.height + 26);
+    s.setProperty('--prompt-x', shift ? q.left / 2 + 'px' : 'var(--cx, 50%)'); s.setProperty('--prompt-w', shift ? q.left - 24 + 'px' : 'calc(var(--cx, 50vw) * 2 - 28px)'); set('--prompt-b', tight && !shift ? innerHeight - q.top + 8 : g.height + 26); this.safe = { l: 44, r: 44, t: innerHeight < 520 ? 60 : 84, b: g.height + (q.width > 0 && innerWidth < 760 ? q.height + 60 : 58) };
   }
-  syncControl(mode) { $('app').dataset.control = mode; this.layout(); $('btnReset').textContent = mode === 'player' ? '最初の配置へ（R）' : 'やり直す（R）'; }
+  syncControl(mode) { $('app').dataset.control = mode; const M = this.e.match; $('app').classList.toggle('partial', mode === 'match' && !M.full); $('app').classList.toggle('spot-kicks', mode === 'match' && !!M.scripted); $('tackleName').textContent = M.scripted ? 'GK の横っ飛び' : 'タックル'; this.layout(); $('btnReset').textContent = mode === 'player' ? '最初の配置へ（R）' : 'やり直す（R）'; }
   /** キーガイド: 押しているキーを光らせ、今は使えない操作を薄くする */
   syncGuide(input, p) {
-    for (const k of this.keyEls) {
-      k.el.classList.toggle('on', k.acts.some(a => input.isDown(a))); k.el.classList.toggle('off', k.need === 'ball' ? !p.hasBall : k.need === 'free' ? !!p.ball : k.need === 'mark' ? !(this.e.match.offer && this.e.match.offer.player === p) : false);
+    const call = this.e.canCall; for (const k of this.keyEls) {
+      if (k.call && k.asked !== call) { k.asked = call; k.label.textContent = call ? k.call : k.text; }
+      k.el.classList.toggle('on', k.acts.some(a => input.isDown(a))); k.el.classList.toggle('off', k.need === 'ball' ? !p.hasBall && !(call && k.call) : k.need === 'free' ? !!p.ball : k.need === 'mark' ? !(this.e.match.offer && this.e.match.offer.player === p) : false);
     }
   }
   hideToast() { $('banner').classList.remove('show'); this.until = 0; }

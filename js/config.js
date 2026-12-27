@@ -46,6 +46,7 @@ const CONFIG = {
     high: { time: 0.25, contact: 0.30, charge: 0.95, v0: 14, v1: 16, vz0: 8.5, vz1: 7.5, spin: 26 },
     tackle: { time: 0.28, cooldown: 0.70, lunge: 1.6, reach: 1.3, cone: 0.35, vMin: 6, vMax: 9, vz: 2.5, spread: 40, stun: 0.35 },
     dive: { time: 0.78, reach: 2.05, radius: 0.46, vMax: 6.4 },                         // GK の横っ飛び。reach = 足元から指先まで
+    call: { time: 2.4 },                   // 個人操作の「パス要求」「シュート要求」が続く時間
     regrab: { kick: 0.50, pass: 0.40, tackled: 0.60, tackler: 0.22 }                    // 手放した直後に自分で取り直せない時間
   },
 
@@ -53,8 +54,11 @@ const CONFIG = {
   keys: {
     up: ['KeyW', 'ArrowUp'], down: ['KeyS', 'ArrowDown'], left: ['KeyA', 'ArrowLeft'], right: ['KeyD', 'ArrowRight'],
     dash: ['ShiftLeft', 'ShiftRight'], solo: ['KeyE'], bounce: ['KeyQ'], handpass: ['KeyJ'], kick: ['KeyK'], high: ['Space'], tackle: ['KeyL'], mark: ['KeyM'],
-    switch: ['Tab', 'KeyC'], camera: ['KeyC'], reset: ['KeyR'], cancel: ['Escape']
+    switch: ['Tab', 'KeyC'], reset: ['KeyR'], cancel: ['Escape'], pause: ['Escape'], view: ['KeyV'],
+    speed1: ['Digit1', 'Numpad1'], speed2: ['Digit2', 'Numpad2'], speed3: ['Digit3', 'Numpad3'], takeover: ['KeyT'], tacticHome: ['KeyZ'], tacticAway: ['KeyX'], nextWeather: ['KeyB'], nextTime: ['KeyN']   // 観戦用
   },
+  /** 画面から割り当てを変えられる操作。移動 (WASD と矢印) とポーズ (Esc) は固定 */
+  keyNames: { dash: 'ダッシュ', solo: 'ソロ', bounce: 'バウンス', handpass: 'ハンドパス / パス要求', kick: 'キック', high: 'ハイシュート / シュート要求', tackle: 'タックル / GKの横っ飛び', switch: '選手切替', mark: 'マーク', view: '視点切替', reset: 'やり直し' },
 
   /* ----- チーム。色は sRGB。初期配置は右ゴールを攻める場合の座標 ----- */
   teams: {
@@ -77,6 +81,17 @@ const CONFIG = {
       ]
     }
   },
+  /* ----- 選べるチーム。実在のカウンティを思わせる配色。strength は、選手権のほかの試合を計算するときの強さ ----- */
+  counties: [
+    { id: 'DUB', name: 'Dublin', abbr: 'DUB', strength: 0.86, kit: { main: '#69b3e4', sub: '#14254d', shorts: '#14254d', socks: '#14254d', trim: '#14254d', pattern: 'shoulders' } },
+    { id: 'KER', name: 'Kerry', abbr: 'KER', strength: 0.88, kit: { main: '#0c7a41', sub: '#f1c62d', shorts: '#f1f1ea', socks: '#0c7a41', trim: '#f1c62d', pattern: 'band' } },
+    { id: 'GAL', name: 'Galway', abbr: 'GAL', strength: 0.80, kit: { main: '#7d1735', sub: '#f1f1ea', shorts: '#f1f1ea', socks: '#7d1735', trim: '#f1f1ea', pattern: 'solid' } },
+    { id: 'ARM', name: 'Armagh', abbr: 'ARM', strength: 0.82, kit: { main: '#ee7717', sub: '#f1f1ea', shorts: '#f1f1ea', socks: '#ee7717', trim: '#f1f1ea', pattern: 'solid' } },
+    { id: 'MAY', name: 'Mayo', abbr: 'MAY', strength: 0.77, kit: { main: '#14724a', sub: '#c9233a', shorts: '#f1f1ea', socks: '#c9233a', trim: '#c9233a', pattern: 'band' } },
+    { id: 'DON', name: 'Donegal', abbr: 'DON', strength: 0.81, kit: { main: '#f4c51d', sub: '#0e6a3b', shorts: '#0e6a3b', socks: '#f4c51d', trim: '#0e6a3b', pattern: 'shoulders' } },
+    { id: 'TYR', name: 'Tyrone', abbr: 'TYR', strength: 0.78, kit: { main: '#f2f2ee', sub: '#c71f30', shorts: '#c71f30', socks: '#f2f2ee', trim: '#c71f30', pattern: 'sash' } },
+    { id: 'COR', name: 'Cork', abbr: 'COR', strength: 0.74, kit: { main: '#c3152c', sub: '#f1f1ea', shorts: '#f1f1ea', socks: '#c3152c', trim: '#f1f1ea', pattern: 'hoops' } }
+  ],
   referee: { kit: { main: '#1b1d20', sub: '#e9e5d8', shorts: '#17181b', socks: '#17181b', trim: '#e9e5d8', pattern: 'band' } },
   startBall: { x: 25, y: 0 },
 
@@ -110,6 +125,7 @@ const CONFIG = {
     halfMinutes: 3, size: 15, difficulty: 'club', tactic: 'balanced',
     throwIn: 1.7, celebration: 2.2, halftime: 3,
     delay: { wide: 1.5, fortyFive: 1.2, sideline: 0.7, foul: 0.55, card: 1.9, mark: 0.15, penalty: 1.2 },   // 笛からボールを置くまでの間
+    subs: 5,                               // 1 試合で交代できる人数
     takerLimit: 2.6,                       // キッカーが着くまで待つ上限
     cpuWait: [1.0, 1.5],                   // CPU がセットプレーを始めるまでの間
     autoTake: 12,                          // 操作がないとき、自動で蹴るまでの時間
@@ -119,6 +135,7 @@ const CONFIG = {
   /* ----- CPU の強さ。think = 判断の間隔 (秒)、〜Err = 角度の標準偏差 (度)、mates = 自チームの CPU に使う強さ
      judge = 自分の精度を正しく見積もれる度合い (低いと無理なシュートを打つ)、hands = 競り合いで先に触れる距離の差 (m) ----- */
   ai: {
+    penaltyRead: 0.5,                      // ペナルティで、GK が蹴る側を読み当てる割合
     difficulty: {
       beginner:    { think: 0.45, passErr: 6.5, shotErr: 6.4, powerErr: 0.075, press: 1, pressGap: 1.5, tackle: 0.20, win: 0.45, discipline: 0.55, two: 0.10, goal: 0.35, run: 0.35, pace: 0.86, pass: 0.75, solo: 0.10, mark: 0.35, gkReact: 0.34, gkReach: 0.74, gkCatch: 0.35, judge: 0.55, hands: -0.22, mates: 'club' },
       club:        { think: 0.30, passErr: 3.8, shotErr: 4.4, powerErr: 0.050, press: 1, pressGap: 0.9, tackle: 0.36, win: 0.60, discipline: 0.70, two: 0.30, goal: 0.50, run: 0.60, pace: 0.95, pass: 0.90, solo: 0.30, mark: 0.55, gkReact: 0.24, gkReach: 0.88, gkCatch: 0.50, judge: 0.80, hands: 0.00, mates: 'club' },
@@ -132,5 +149,12 @@ const CONFIG = {
       counter:   { line: -7, press: 14, forward: 1.45, width: 0.90, drop: 1.25 }
     }
   },
-  audio: { volume: 0.75 }
+  /* ----- 個人の評価 (6.0〜10.0)。出来事ごとの増減 ----- */
+  rating: {
+    start: 6.5, min: 6, max: 10,
+    gain: { goal: 1.2, twoPoint: 0.9, point: 0.5, assist: 0.35, wide: -0.15, pass: 0.06, kickPass: 0.12, tackle: 0.25, intercept: 0.18, save: 0.35, turnover: -0.12, foul: -0.2, card: -0.4, zone: 0.012 },
+    names: { goal: 'ゴール', twoPoint: '2ポイント', point: 'ポイント', assist: 'アシスト', wide: 'ワイド', pass: 'パス成功', kickPass: 'キックパス成功', tackle: 'ボール奪取', intercept: 'インターセプト', save: 'セーブ', turnover: 'ボールロスト', foul: '反則', card: 'カード' },
+    zoneRadius: 9                          // 担当エリアの半径 (m)
+  },
+  audio: { volume: 0.75, demo: 0.30 }      // demo = タイトル画面の裏で流れる試合の音量の割合
 };

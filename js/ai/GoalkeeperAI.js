@@ -33,7 +33,8 @@ class GoalkeeperAI {
     const e = this.e, m = e.match, S = this.ai.skill(p.team), live = m.state === 'PLAYING' || m.finishing !== null; if (!live || p.ball) return false;
     if (p.action && p.action.type === 'dive') return true;
     const hit = this.read(p), k = p.team; if (!hit) { this.shot[k] = null; return false; }
-    const s = this.shot[k] || (this.shot[k] = { wait: S.gkReact * (0.75 + Math.random() * 0.6) * (m.rules.flight && m.rules.flight.setPiece === 'PENALTY' ? 1.5 : 1), miss: gauss() * (1.12 - S.gkReach) * 0.55 }); if ((s.wait -= dt) > 0) { p.intent = { x: 0, y: 0, dash: false }; return true; }
+    const pen = !!m.rules.flight && m.rules.flight.setPiece === 'PENALTY', s = this.shot[k] || (this.shot[k] = { wait: S.gkReact * (0.75 + Math.random() * 0.6) * (pen ? 1.5 : 1), miss: pen && Math.random() > CONFIG.ai.penaltyRead ? 2 * (p.y - hit.y) : gauss() * (1.12 - S.gkReach) * 0.55 });   // ペナルティは読みが外れると、逆へ跳ぶ
+    if ((s.wait -= dt) > 0) { p.intent = { x: 0, y: 0, dash: false }; return true; }
     const y = hit.y + s.miss, off = y - p.y, need = Math.abs(off) - 0.75, D = CONFIG.action.dive;
     if (need > 0.1 && hit.t < 0.52 && (need / Math.max(hit.t, 0.1) > 3.2 || hit.t < 0.3)) { const v = clamp((Math.abs(off) - 1.35) / Math.max(hit.t, 0.14), 1.0, D.vMax * S.gkReach); p.startDive(0, Math.sign(off) * v, clamp(hit.z, 0.25, 2.3)); return true; }
     p.intent = Math.abs(off) > 0.12 ? { x: 0, y: Math.sign(off) * clamp(Math.abs(off) * 2.5, 0.3, 1), dash: Math.abs(off) > 1 } : { x: 0, y: 0, dash: false }; return true;
@@ -54,6 +55,7 @@ class GoalkeeperAI {
   /** 保持したら落ち着いて配球する */
   hold(p, dt) {
     const e = this.e, S = this.ai.skill(p.team), d = e.dir[p.team], foes = this.ai.foes(p); if (p.plan) return false; const near = AIController.nearest(foes, p.x, p.y).d;
+    if (p.holdTime > 0.35 && this.ai.answer(p, S, d, foes, 99, 9, 99)) return false;
     if (p.holdTime > 0.7 || near < 3) { const best = this.ai.bestPass(p, S, this.ai.tactic(p.team), d, foes, 46); if (best && (best.s > 0.35 || p.holdTime > 1.8 || near < 3)) { this.ai.planPass(p, best, S); return false; } }
     p.intent = { x: d * 0.35, y: 0, dash: false }; return true;
   }

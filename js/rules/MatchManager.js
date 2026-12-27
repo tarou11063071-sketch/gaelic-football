@@ -5,16 +5,19 @@
          FREE_KICK / PENALTY / SIDELINE / FORTY_FIVE / MARK / HALFTIME / FULLTIME
    RuleEngine の判定を受け取り、得点・時計・カード・再開の配置へ反映する。
    時間・得点・スタッツはここだけが書き換える。
+   シュートアウトとトレーニングは、このクラスを継いで進行だけを差し替える (js/modes/)。
    --------------------------------------------------------------------- */
 class MatchManager {
   constructor(engine, rules, tv) {
     this.e = engine; this.rules = rules; this.tv = tv; this.halfMinutes = CONFIG.match.halfMinutes; this.active = false;
+    this.full = true;                                      // 通常の試合か。false なら、チーム単位の AI と 4v3 を使わない
+    this.autoTake = CONFIG.match.autoTake; this.lastPass = null;
     this.state = 'THROW_IN'; this.resetNumbers();
   }
 
   resetNumbers() {
     const side = () => ({ goals: 0, points: 0, twos: 0, shots: 0, wides: 0, possession: 0, fouls: 0, yellow: 0, black: 0, red: 0 });
-    this.stats = { home: side(), away: side() }; this.half = 1; this.clock = 0; this.sp = null; this.offer = null; this.t = 0; this.finishing = null; this.lastKick = false; this.hooted = false; this.horned = false; this.overtime = 0;
+    this.stats = { home: side(), away: side() }; this.subs = { home: 0, away: 0 }; this.half = 1; this.clock = 0; this.sp = null; this.offer = null; this.t = 0; this.finishing = null; this.lastKick = false; this.hooted = false; this.horned = false; this.overtime = 0; this.lastPass = null;
   }
   get halfLength() { return this.halfMinutes * 60; }
   get timeUp() { return this.clock >= this.halfLength; }
@@ -22,6 +25,28 @@ class MatchManager {
   /** GAA 形式: ゴール数と、ポイント数 (2 ポイントは 2 と数える)、合計 */
   score(team) { const s = this.stats[team], p = s.points + s.twos * 2; return { g: s.goals, p, total: s.goals * 3 + p }; }
   scoreText(team) { const s = this.score(team); return `${s.g}-${String(s.p).padStart(2, '0')}`; }
+  totalText(team) { return `(${this.score(team).total})`; }
+
+  /* ----- 画面とカメラが読む値。モードごとに差し替えられる ----- */
+  /** スコアボードの時計 { half, text, late } */
+  clockView() {
+    const L = this.halfLength, on = this.rules.on, over = this.timeUp, clock = BroadcastUI.clockText;
+    return { half: this.half === 1 ? '1ST' : '2ND', late: over || (on.countdown && L - this.clock <= 10), text: this.state === 'FULLTIME' ? 'FT' : this.state === 'HALFTIME' ? 'HT' : on.countdown ? over ? '+' + clock(this.clock - L) : clock(Math.ceil(L - this.clock)) : clock(this.clock + (this.half - 1) * L) };
+  }
+  /** 旗を振る審判を映すゴール (±1)。映さないときは 0 */
+  get signalSide() { return this.state === 'SCORE_CELEBRATION' && this.t > 0.35 ? -this.e.dir[this.conceded] : 0; }
+  /** 縦視点で画面の上に置く、攻める方向 */
+  get viewSide() { return this.e.dir.home; }
+  /** この選手がボールに触れてよいか */
+  canTouch() { return true; }
+  /** 決まった立ち位置がある選手の行き先。null なら AI に任せる */
+  spotFor() { return null; }
+  /** ソロとバウンスが成立した / ボールが弾んだ */
+  onTouch() {}
+  onBounce() {}
+  /** ピッチの上に重ねる目印 */
+  drawGround() {}
+  drawAir() {}
 
   /* ----- 開始と区切り ----- */
   start() {
@@ -39,9 +64,11 @@ class MatchManager {
   endHalf() {
     const e = this.e; this.finishing = null; this.sp = null; this.offer = null; this.tv.prompt(''); e.dropAll(); e.phase = 'dead'; e.pitch.cheer = Math.max(e.pitch.cheer, 0.5);
     if (this.half === 1) { this.setState('HALFTIME'); this.tv.banner('HALF TIME', '前半終了。陣地を交代します', 'info', 2.6); this.tv.showCard('half', this); }
-    else { this.setState('FULLTIME'); this.tv.banner('FULL TIME', '試合終了', 'info', 3); this.tv.showCard('full', this); e.sound.playCheer(0.8); }
+    else { this.setState('FULLTIME'); this.tv.banner('FULL TIME', '試合終了', 'info', 3); if (e.style === 'pro') e.store.record('ratingBest', Math.round(e.active.rating * 10) / 10); this.tv.showCard('full', this); e.sound.playCheer(0.8); }
   }
-  secondHalf() { if (this.state !== 'HALFTIME') return; this.half = 2; this.tv.hideCard(); this.e.setSide(-this.e.side); this.throwIn(); }
+  secondHalf() { if (this.state !== 'HALFTIME') return; this.half = 2; this.tv.hideCard(); this.restCarded(); this.e.setSide(-this.e.side); this.throwIn(); }
+  /** CPU は後半の頭に、警告を受けた選手を最大 3 人まで下げる */
+  restCarded() { for (const team of this.e.autoPlay ? ['home', 'away'] : ['away']) for (const p of [...this.e[team]].filter(q => q.cards > 0 && !q.isKeeper).slice(0, 3)) this.e.substitute(p); }
 
   /* ----- 毎フレーム ----- */
   update(dt) {
@@ -125,16 +152,16 @@ class MatchManager {
     if (!sp.placed) { if (sp.t < sp.delay) return; e.dropAll(); e.clearGoals(); b.place(sp.x, sp.y); e.phase = 'idle'; sp.placed = true; e.referee.target = null; }
     if (!sp.ready) {
       const a = this.aimAngle(sp), bx = sp.x - Math.cos(a) * 0.95, by = sp.y - Math.sin(a) * 0.95, near = Math.hypot(sp.taker.x - bx, sp.taker.y - by);
-      if (near < 0.9 || sp.t > sp.delay + CONFIG.match.takerLimit) { sp.taker.setPlaced(b, a); sp.ready = true; if (sp.team === 'home') this.tv.prompt(this.promptFor(sp)); } else return;
+      if (near < 0.9 || sp.t > sp.delay + CONFIG.match.takerLimit) { sp.taker.setPlaced(b, a); sp.ready = true; if (e.humanControls(sp.taker)) this.tv.prompt(this.promptFor(sp)); } else return;
     }
     sp.readyT += dt; const auto = !e.humanControls(sp.taker);
     if (sp.taker.action || sp.taker.charge) return;                                        // すでに蹴り始めている
-    if (sp.readyT >= (auto ? sp.wait : CONFIG.match.autoTake) && (sp.readyT > sp.wait + 1.2 || !e.ai.shouldWait(sp))) { sp.readyT = 0; e.ai.takeSetPiece(sp); }
+    if (sp.readyT >= (auto ? sp.wait : this.autoTake) && (sp.readyT > sp.wait + 1.2 || !e.ai.shouldWait(sp))) { sp.readyT = 0; e.ai.takeSetPiece(sp); }
   }
   promptFor(sp) {
-    if (this.e.autoPlay) return ''; const solo = sp.type === 'FREE_KICK' && this.canGo ? '、<kbd>E</kbd> でソロ＆ゴー' : '';
-    if (sp.type === 'KICKOUT') return '<b>キックアウト</b> <kbd>A</kbd><kbd>D</kbd><kbd>W</kbd><kbd>S</kbd> で狙い、<kbd>J</kbd> で印の味方へ、または <kbd>K</kbd> <kbd>Space</kbd> 長押し';
-    return `<b>${{ FREE_KICK: 'フリーキック', PENALTY: 'ペナルティ', SIDELINE: 'サイドラインキック', FORTY_FIVE: '45mキック', MARK: 'マークのキック' }[sp.type]}</b> 方向キーで狙い、<kbd>K</kbd> <kbd>Space</kbd> 長押しで蹴る${solo}`;
+    if (this.e.autoPlay) return ''; const solo = sp.type === 'FREE_KICK' && this.canGo ? `、${keyCap('solo')} でソロ＆ゴー` : '';
+    if (sp.type === 'KICKOUT') return `<b>キックアウト</b> 方向キーで狙い、${keyCap('handpass')} で印の味方へ、または ${keyCap('kick')} ${keyCap('high')} 長押し`;
+    return `<b>${{ FREE_KICK: 'フリーキック', PENALTY: 'ペナルティ', SIDELINE: 'サイドラインキック', FORTY_FIVE: '45mキック', MARK: 'マークのキック' }[sp.type]}</b> 方向キーで狙い、${keyCap('kick')} ${keyCap('high')} 長押しで蹴る${solo}`;
   }
   /** ソロ＆ゴーで始められるか。即終了のルールでは、時間切れのあとは蹴るしかない */
   get canGo() { return this.rules.on.soloAndGo && !(this.timeUp && this.rules.hooter === 'now'); }
@@ -167,16 +194,21 @@ class MatchManager {
   }
   /** 捕球。反則とマークを調べる */
   onCatch(p) {
-    if (!this.live) return; const e = this.e, r = this.rules.judgeCatch(p, e.ball, e.dir), t = this.rules.flight, kicked = t && t.team; this.rules.touch(p);
+    if (!this.live) return; const e = this.e, r = this.rules.judgeCatch(p, e.ball, e.dir), t = this.rules.flight, kicked = t && t.team; this.ratePass(t, p); this.rules.touch(p);
     if (r && r.foul) { this.foul({ type: r.foul, player: p, x: p.x, y: p.y }); return; }
     if (this.lastKick && kicked) { this.hooter(); return; }                                // 時間切れ後の最後のキックが止められた
-    if (r && r.mark) { this.offer = { player: p, kind: r.mark, t: CONFIG.rules.markWindow }; p.protect = { x: p.x, y: p.y, t: CONFIG.rules.protect.time }; if (e.humanControls(p)) this.tv.banner('MARK', '<kbd>M</kbd> でフリーキック。そのまま走ってもよい', 'info', CONFIG.rules.markWindow); }
+    if (r && r.mark) { this.offer = { player: p, kind: r.mark, t: CONFIG.rules.markWindow }; p.protect = { x: p.x, y: p.y, t: CONFIG.rules.protect.time }; if (e.humanControls(p)) this.tv.banner('MARK', `${keyCap('mark')} でフリーキック。そのまま走ってもよい`, 'info', CONFIG.rules.markWindow); }
+  }
+  /** パスの成否を評価に反映し、アシストの候補を覚える */
+  ratePass(f, p) {
+    if (!f || f.kind === 'loose' || f.own || f.opp || f.player === p || !f.player.rate) return;
+    if (f.team === p.team) { f.player.rate(f.kind === 'kick' ? 'kickPass' : 'pass'); this.lastPass = { from: f.player, to: p, clock: this.clock }; } else if (!f.shot) { p.rate('intercept'); f.player.rate('turnover'); }
   }
   onOut(c, carrier) {
     if (!this.live) return; const e = this.e, r = this.rules.judgeOut(c, e.dir, carrier), D = CONFIG.match.delay, T = CONFIG.teams, S = this.stats; e.phase = 'dead';
     if (r.points) { this.onScore(r); return; }
     if (r.type === 'wide') {
-      const att = otherTeam(r.team), kicked = this.rules.flight && this.rules.flight.team === att; if (kicked || carrier) S[att].wides++;
+      const att = otherTeam(r.team), kicked = this.rules.flight && this.rules.flight.team === att; if (kicked || carrier) S[att].wides++; if (kicked && this.rules.flight.shot) this.rules.flight.player.rate('wide');
       e.signal(r.side, 'wide'); this.tv.banner('WIDE', r.carried ? '持ったまま越えても得点にならない' : r.handpass ? 'ハンドパスはゴールにならない' : `${T[r.team].abbr} のキックアウト`, 'wide', 1.8); e.sound.playWhistle('short');
       if (!this.deadBall()) this.setPiece('KICKOUT', r.team, 0, 0, { delay: D.wide });
     } else if (r.type === 'fortyFive') { this.tv.banner('45m KICK', `${T[r.team].abbr} ボール。守備側が最後に触れた`, 'foul', 1.8); e.sound.playWhistle('short'); if (!this.deadBall()) this.setPiece('FORTY_FIVE', r.team, 0, r.y, { delay: D.fortyFive }); }
@@ -185,6 +217,7 @@ class MatchManager {
   onScore(r) {
     const e = this.e, S = this.stats[r.team], T = CONFIG.teams[r.team], text = () => `${T.abbr} ${this.scoreText(r.team)}`; S[r.type === 'goal' ? 'goals' : r.type === 'point' ? 'points' : 'twos']++;
     if (!this.rules.flight || !this.rules.flight.shot || this.rules.flight.team !== r.team) S.shots++;                 // シュートと数えていなかったキックやハンドパスが入った
+    const by = this.rules.flight && this.rules.flight.team === r.team ? this.rules.flight.player : null, L = this.lastPass; if (by) { by.rate(r.type); if (L && L.to === by && L.from !== by && this.clock - L.clock < 8) L.from.rate('assist'); } this.lastPass = null;
     this.conceded = otherTeam(r.team); this.offer = null; this.setState('SCORE_CELEBRATION'); e.phase = 'dead'; e.signal(r.side, r.type);
     const B = { goal: ['GOAL! (3 PTS)', 'goal', 1], twoPoint: ['2-POINTER! (40m ARC)', 'two', 0.85], point: ['POINT! (1 PT)', 'point', 0.55] }[r.type];
     this.tv.banner(B[0], text(), B[1], CONFIG.match.celebration - 0.2); this.tv.bump(r.team); e.pitch.cheer = Math.max(e.pitch.cheer, B[2]); e.sound.playCheer(B[2]); this.deadBall();
@@ -194,7 +227,7 @@ class MatchManager {
   foul(f) {
     if (!this.live) return; const e = this.e, off = f.player ? f.player.team : f.team, team = otherTeam(off), T = CONFIG.teams, verdict = f.player && f.player.verdict; if (f.player) f.player.verdict = null;
     const kind = f.type === 'tackle' && verdict ? verdict.foul : f.type, r = this.rules.restartFor(kind, off, f.x, f.y, e.dir), far = kind === 'delay' && r.type === 'FREE_KICK' ? this.rules.on.advance : 0;
-    if (far) r.x = clamp(r.x + e.dir[team] * far, CONFIG.rules.freeMin - CONFIG.pitch.hx, CONFIG.pitch.hx - CONFIG.rules.freeMin); this.stats[off].fouls++; e.recordFoul({ ...f, type: kind, player: f.player || null });
+    if (far) r.x = clamp(r.x + e.dir[team] * far, CONFIG.rules.freeMin - CONFIG.pitch.hx, CONFIG.pitch.hx - CONFIG.rules.freeMin); this.stats[off].fouls++; if (f.player) f.player.rate('foul'); e.recordFoul({ ...f, type: kind, player: f.player || null });
     e.sound.playWhistle('short'); e.phase = 'dead'; const card = verdict && verdict.card, pen = r.type === 'PENALTY';
     if (card) this.card(f.player, card, kind); else this.tv.banner(pen ? 'PENALTY' : far ? `${far}m ADVANCE` : 'FREE KICK', `${T[team].abbr} ボール。${MATCH_FOULS[kind]}`, 'foul', 2.2);
     const sp = { type: r.type, team, x: r.x, y: r.y }; if (this.timeUp && !this.canFinishWith(sp)) { this.hooter(); return; }
@@ -203,7 +236,7 @@ class MatchManager {
 
   /* ----- カード ----- */
   card(p, color, kind) {
-    const S = this.stats[p.team], e = this.e; S[color]++; p.cardColor = color; let type = color; if (color !== 'red' && ++p.cards >= 2) { type = 'red'; S.red++; }   // 2 枚目は、色の組み合わせによらず退場
+    const S = this.stats[p.team], e = this.e; S[color]++; p.cardColor = color; p.rate('card'); let type = color; if (color !== 'red' && ++p.cards >= 2) { type = 'red'; S.red++; }   // 2 枚目は、色の組み合わせによらず退場
     e.showCard(p, type === 'red' ? 'red' : color); const who = `${CONFIG.teams[p.team].abbr} ${p.number}番`;
     if (type === 'yellow') { this.tv.banner('YELLOW CARD', `${who}。${MATCH_FOULS[kind]}`, 'yellow', 2.4); return; }
     if (type === 'black') { const s = Math.round(this.halfLength * CONFIG.rules.sinBin); this.tv.banner('BLACK CARD - SIN BIN', `${who}。${s}秒間の退場`, 'black', 2.6); p.out = { type, t: s }; } else { this.tv.banner('RED CARD', `${who}。${color === 'red' ? '' : '2枚目のカードで'}退場`, 'red', 2.8); p.out = { type, t: Infinity }; }

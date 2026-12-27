@@ -58,7 +58,8 @@ class BallRenderer {
 
   /** 高さに応じてずれ・ぼけ・濃さが変わる影 */
   drawShadow(brush, b) {
-    const rv = Math.max(b.r * this.visual, CONFIG.ball.minPx / (brush.cam.f / 100) * 0.9), z = Math.max(0, b.z - b.r), q = {};
+    const C = brush.cam, q = {}, near = Math.min(1, Math.hypot(b.x - C.px, b.y - C.py, b.z - C.pz) / 60);                    // 近い視点では、影を実物の大きさに近づける
+    const rv = Math.max(b.r * this.visual, CONFIG.ball.minPx / (C.f / 100) * 0.9 * near), z = Math.max(0, b.z - b.r);
     for (const l of brush.shadowLights(b.x, b.y)) {
       brush.castTo(l, b.x, b.y, z, q);
       if (Math.abs(q.x) > 95 || Math.abs(q.y) > 70) continue;

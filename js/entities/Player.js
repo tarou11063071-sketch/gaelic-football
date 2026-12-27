@@ -12,6 +12,7 @@ class Player {
     this.judgeTackle = null;                               // (自分, 相手) => 'win' | 'miss' | 'foul'。無ければ必ず成功 (練習モード)
     this.home = { x: o.x, y: o.y };                        // 右へ攻める場合の基準位置
     this.isKeeper = o.role === 'GK'; this.cards = 0; this.cardColor = 'yellow'; this.fouls = 0; this.out = null;   // out = 退場中なら { type, t }
+    this.rating = CONFIG.rating.start; this.lastRate = null; // 個人の評価 (6.0〜10.0) と、直前の増減 { key, v, t }
     this.reset(o.x, o.y, o.facingAngle || 0);
   }
 
@@ -28,6 +29,7 @@ class Player {
     this.runPhase = 0; this.grab = null; this.spinX = 0;
     this.placed = null;                                    // 地面に置いたボールの位置。セットプレーで蹴る前だけ入る
     this.protect = null;                                   // タックルされない範囲 { x, y, t }
+    this.request = null;                                   // 味方の CPU への要求 { kind: 'pass' | 'shot', t }
     this.target = null; this.thinkTimer = Math.random() * 0.3; this.plan = null; this.holdTime = 0;   // CPU 用: 向かう先、次に考えるまで、予約した動作、保持した時間
   }
 
@@ -36,10 +38,23 @@ class Player {
   get chargeRatio() { return this.charge ? clamp(this.charge.t / CONFIG.action[this.charge.type].charge, 0, 1) : 0; }
   emit(type, data) { if (this.onEvent) this.onEvent(type, this, data || {}); }
 
+  /* ----- 個人操作 (プレイヤーロック) 用の接続口 ----- */
+  /** ボールを持つ味方の CPU に頼む。kind = 'pass' (自分へパス) | 'shot' (シュートを打つ)。判断は AIController が行う */
+  callFor(kind) { if (this.ball || this.stunTimer > 0) return false; this.request = { kind, t: CONFIG.action.call.time }; this.emit('call', { kind }); return true; }
+  requestPass() { return this.callFor('pass'); }
+  requestShot() { return this.callFor('shot'); }
+  /** 評価を動かす。key は CONFIG.rating.gain の名前 */
+  rate(key, k = 1) {
+    const R = CONFIG.rating, v = R.gain[key] * k; this.rating = clamp(this.rating + v, R.min, R.max);
+    if (R.names[key]) this.lastRate = { key, v, t: 2.4 };
+  }
+
   /* ----- 1 ステップ進める。opponents = タックルの対象になる相手 ----- */
   step(dt, opponents) {
     this.stunTimer = Math.max(0, this.stunTimer - dt); this.tackleCooldown = Math.max(0, this.tackleCooldown - dt); this.catchCooldown = Math.max(0, this.catchCooldown - dt);
     if (this.charge) this.charge.t += dt;
+    if (this.request && ((this.request.t -= dt) <= 0 || this.ball)) this.request = null;
+    if (this.lastRate && (this.lastRate.t -= dt) <= 0) this.lastRate = null;
     if (this.protect && ((this.protect.t -= dt) <= 0 || Math.hypot(this.x - this.protect.x, this.y - this.protect.y) > CONFIG.rules.protect.dist)) this.protect = null;
     this.updateAction(dt, opponents);
     if (this.placed) { this.stepPlaced(dt); return; }

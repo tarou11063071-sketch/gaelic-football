@@ -5,7 +5,11 @@
    最初の操作 (キーまたはポインター) で unlock() を呼んで音を有効にする。
    --------------------------------------------------------------------- */
 class SoundManager {
-  constructor() { this.ctx = null; this.isMuted = false; }
+  constructor() { this.ctx = null; this.isMuted = false; this.volume = CONFIG.audio.volume; this.scene = 1; }   // scene = 場面ごとの音量の割合 (タイトルの裏の試合は小さく)
+  get level() { return this.isMuted ? 0 : this.volume * this.scene; }
+  apply() { if (this.ctx) this.master.gain.setTargetAtTime(this.level, this.ctx.currentTime, 0.03); }
+  setVolume(v) { this.volume = clamp(v, 0, 1); this.apply(); }
+  setScene(k) { this.scene = k; this.apply(); }
 
   unlock() {
     if (!this.ctx) { const AC = window.AudioContext || window.webkitAudioContext; if (!AC) return; this.attach(new AC()); }
@@ -13,12 +17,12 @@ class SoundManager {
   }
   /** 出力の経路を作る。OfflineAudioContext も渡せる */
   attach(ctx) {
-    this.ctx = ctx; this.master = ctx.createGain(); this.master.gain.value = this.isMuted ? 0 : CONFIG.audio.volume;
+    this.ctx = ctx; this.master = ctx.createGain(); this.master.gain.value = this.level;
     const limiter = ctx.createDynamicsCompressor(); limiter.threshold.value = -10; limiter.ratio.value = 8; limiter.attack.value = 0.002; limiter.release.value = 0.12;
     this.master.connect(limiter); limiter.connect(ctx.destination);
     this.noiseBuffer = ctx.createBuffer(1, ctx.sampleRate, ctx.sampleRate); const d = this.noiseBuffer.getChannelData(0), rnd = makeRng(77); for (let i = 0; i < d.length; i++) d[i] = rnd() * 2 - 1;
   }
-  setMuted(v) { this.isMuted = v; if (this.ctx) this.master.gain.setTargetAtTime(v ? 0 : CONFIG.audio.volume, this.ctx.currentTime, 0.015); }
+  setMuted(v) { this.isMuted = v; this.apply(); }
   get ready() { return !!this.ctx && !this.isMuted; }
 
   /** 立ち上がりが速く、指数で消える音量 */
