@@ -161,6 +161,8 @@ input[type="range"] { width: 100%; height: 22px; margin: 0; accent-color: var(--
 /* 選手操作のキーガイド */
 #guide { position: absolute; left: var(--cx, 50%); bottom: max(12px, env(safe-area-inset-bottom)); transform: translateX(-50%); display: flex; flex-wrap: wrap; justify-content: center; gap: 4px 13px; width: max-content; max-width: calc(var(--cx, 50vw) * 2 - 24px); padding: 7px 14px; background: var(--glass); border: 1px solid var(--edge); border-radius: 5px; font-size: 12px; line-height: 1.7; pointer-events: none; backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); }
 #guide span { white-space: nowrap; transition: opacity .15s; }
+#app.easy #guide .adv, #app:not(.easy) #guide .easy, #guide [hidden] { display: none; }
+#app.easy #guide { font-size: 14px; gap: 4px 22px; } #app.easy #guide kbd { font-size: 13px; padding: 2px 9px; }
 #guide span.off { opacity: .42; }
 #guide kbd { font: 600 11px var(--face); padding: 1px 6px; margin-right: 4px; background: rgb(10 16 13 / 60%); border: 1px solid var(--edge-strong); border-radius: 3px; }
 #guide span.on kbd { background: var(--amber); border-color: var(--amber); color: #1b1205; }
@@ -214,7 +216,30 @@ input[type="range"] { width: 100%; height: 22px; margin: 0; accent-color: var(--
 #btnTake span { font-size: 11px; }
 #btnTake kbd { background: rgb(27 18 5 / 16%); border-color: rgb(27 18 5 / 40%); }
 #btnTake:hover { background: #ffb04c; }
-@media (hover: none) { #btnTake, #watchBar kbd, #panelHead kbd { display: none; } }
+@media (hover: none) { #watchBar kbd, #panelHead kbd, #btnTake kbd { display: none; } }
+
+/* 指での操作 */
+#touch { display: none; }
+#app.touch:not(.watching):not(.menu-open) #touch.player-only { display: block; }
+#app.touch #guide { display: none; }
+#touchStick { position: absolute; left: 0; bottom: 0; width: 46%; height: min(56%, 330px); touch-action: none; }
+#touchStick i { position: absolute; left: calc(max(16px, env(safe-area-inset-left)) + 62px); top: calc(100% - max(22px, env(safe-area-inset-bottom)) - 66px); width: 116px; height: 116px; margin: -58px 0 0 -58px; border: 2px solid rgb(243 239 228 / 42%); border-radius: 50%; background: rgb(10 16 13 / 30%); }
+#touchStick b { position: absolute; left: 50%; top: 50%; width: 52px; height: 52px; margin: -26px 0 0 -26px; border-radius: 50%; background: rgb(243 239 228 / 62%); }
+#touchStick i.on { border-color: rgb(243 239 228 / 80%); } #touchStick i.dash { border-color: var(--amber); } #touchStick i.dash b { background: var(--amber); }
+#touch button { position: absolute; width: 74px; height: 74px; padding: 0 4px; border: 2px solid rgb(243 239 228 / 55%); border-radius: 50%; background: rgb(10 16 13 / 52%); color: var(--ink); font: 700 14px/1.15 var(--face); touch-action: none; user-select: none; -webkit-user-select: none; }
+#touch button[hidden] { display: none; }
+#touch button.on { background: var(--amber); border-color: var(--amber); color: #1b1205; }
+#touch .t1 { right: calc(max(14px, env(safe-area-inset-right)) + 82px); bottom: calc(max(16px, env(safe-area-inset-bottom)) + 0px); }
+#touch .t2 { right: max(14px, env(safe-area-inset-right)); bottom: calc(max(16px, env(safe-area-inset-bottom)) + 48px); }
+#touch .t3 { right: calc(max(14px, env(safe-area-inset-right)) + 82px); bottom: calc(max(16px, env(safe-area-inset-bottom)) + 84px); }
+#touch .t4, #touch .t5 { width: 62px; height: 62px; font-size: 12px; }
+#touch .t4 { right: calc(max(14px, env(safe-area-inset-right)) + 4px); bottom: calc(max(16px, env(safe-area-inset-bottom)) + 130px); }
+#touch .t5 { right: calc(max(14px, env(safe-area-inset-right)) + 164px); bottom: calc(max(16px, env(safe-area-inset-bottom)) + 34px); }
+#app.easy #touch .t1, #app.easy #touch .t2 { width: 92px; height: 92px; font-size: 15px; }
+#app.easy #touch .t1 { right: calc(max(14px, env(safe-area-inset-right)) + 104px); }
+#app.touch:not(.watching)[data-control="match"] #minimap { top: calc(max(14px, env(safe-area-inset-top)) + 46px); bottom: auto; width: 132px; height: 86px; }
+#app.touch:not(.watching) #prompt { left: 50%; bottom: 236px; max-width: 92vw; text-align: center; }
+@media (orientation: landscape) { #app.touch:not(.watching) #prompt { bottom: 12px; max-width: min(360px, calc(100vw - 440px)); padding: 6px 12px; font-size: 12px; line-height: 1.5; } }
 
 /* ----- メニュー ----- */
 #menu { position: absolute; inset: 0; z-index: 6; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; background: rgb(8 14 11 / 84%); }
@@ -352,6 +377,7 @@ input[type="range"] { width: 100%; height: 22px; margin: 0; accent-color: var(--
   #tvBanner { top: 172px; } #tvBanner em { font-size: 12px; }
   .tv-cards { left: calc(100% + 4px); gap: 4px; } .tv-cards span { gap: 2px; font-size: 12px; }
   #sideHud { left: auto; right: max(14px, env(safe-area-inset-right)); top: calc(max(14px, env(safe-area-inset-top)) + 46px); width: 164px; padding: 6px 9px 7px; } #sideHud h3 { font-size: 11px; margin-bottom: 2px; } #sideHud .rate strong { font-size: 24px; } .kicks b { width: 40px; font-size: 12px; padding-left: 4px; } .kicks i { height: 19px; }
+  #app.touch:not(.watching) #sideHud { top: calc(max(14px, env(safe-area-inset-top)) + 138px); } #app.touch:not(.watching) #tvBanner { top: 244px; }
   #panelHead button { min-height: 34px; padding: 6px 9px; font-size: 12px; } #panelHead kbd { display: none; }
   #watchBar { gap: 5px 8px; padding: 6px 8px 8px; } #watchBar .seg button { min-height: 26px; padding: 2px 6px; font-size: 11px; } .wb > span { margin-bottom: 2px; }
   #foul { padding-inline: 12px; }

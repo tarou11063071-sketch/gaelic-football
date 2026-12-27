@@ -46,11 +46,13 @@ class UIPanel {
     /* 操作案内がミニマップに重なる幅では、左へ寄せる。寄せる幅も無ければ、ミニマップの上へ出す */
     const q = $('minimap').getBoundingClientRect(), cx = parseFloat(s.getPropertyValue('--cx')) || innerWidth / 2, tight = q.width > 0 && cx + Math.min(310, cx - 14) > q.left - 10, shift = tight && q.left > 420;
     s.setProperty('--prompt-x', shift ? q.left / 2 + 'px' : 'var(--cx, 50%)'); s.setProperty('--prompt-w', shift ? q.left - 24 + 'px' : 'calc(var(--cx, 50vw) * 2 - 28px)'); set('--prompt-b', tight && !shift ? innerHeight - q.top + 8 : g.height + 26); this.safe = { l: 44, r: 44, t: innerHeight < 520 ? 60 : 84, b: g.height + (q.width > 0 && innerWidth < 760 ? q.height + 60 : 58) };
+    if (InputManager.touch && !this.e.autoPlay) this.safe = { l: 44, r: 44, t: 150, b: innerHeight > innerWidth ? 250 : 60 };
   }
   syncControl(mode) { $('app').dataset.control = mode; const M = this.e.match; $('app').classList.toggle('partial', mode === 'match' && !M.full); $('app').classList.toggle('spot-kicks', mode === 'match' && !!M.scripted); $('tackleName').textContent = M.scripted ? 'GK の横っ飛び' : 'タックル'; this.layout(); $('btnReset').textContent = mode === 'player' ? '最初の配置へ（R）' : 'やり直す（R）'; }
   /** キーガイド: 押しているキーを光らせ、今は使えない操作を薄くする */
   syncGuide(input, p) {
-    const call = this.e.canCall; for (const k of this.keyEls) {
+    const call = this.e.canCall; if (this.e.assist.simple) { const L = this.e.helper.labels(p); for (const [k, id] of [['a', 'easyA'], ['b', 'easyB']]) if (this[id] !== L[k]) { this[id] = L[k]; $(id).textContent = L[k]; $(id).parentNode.hidden = !L[k]; } }
+    for (const k of this.keyEls) {
       if (k.call && k.asked !== call) { k.asked = call; k.label.textContent = call ? k.call : k.text; }
       k.el.classList.toggle('on', k.acts.some(a => input.isDown(a))); k.el.classList.toggle('off', k.need === 'ball' ? !p.hasBall && !(call && k.call) : k.need === 'free' ? !!p.ball : k.need === 'mark' ? !(this.e.match.offer && this.e.match.offer.player === p) : false);
     }

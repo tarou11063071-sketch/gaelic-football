@@ -219,9 +219,14 @@ class AIController {
     else if (q.kind === 'goal') this.shootLow(p, S, d, p.x, p.y, 0.34); else this.shootHigh(p, q.err, S.powerErr, d, p.x + Math.cos(q.dir) * 0.55, p.y + Math.sin(q.dir) * 0.55, 0.34);
   }
   /** 走る味方の少し先へ、山なりのキックパス */
-  kickPass(p, m, S, x0, y0, z0, precise) {
+  /** m が走る先へ、ちょうど届くキック { az, elev, v, t } */
+  solvePass(m, x0, y0, z0) {
     const D = Math.hypot(m.x - x0, m.y - y0), elev = lerp(0.40, 0.62, clamp((D - 14) / 34, 0, 1)); let tx = m.x, ty = m.y, k = null;
     for (let i = 0; i < 2; i++) { k = KickSolver.aim(this.e.weather, x0, y0, z0, tx, ty, 1.25, elev, 5); tx = clamp(m.x + m.vx * k.t * 0.7, -CONFIG.pitch.hx + 2, CONFIG.pitch.hx - 2); ty = clamp(m.y + m.vy * k.t * 0.7, -CONFIG.pitch.hy + 2, CONFIG.pitch.hy - 2); }
+    return k;
+  }
+  kickPass(p, m, S, x0, y0, z0, precise) {
+    const k = this.solvePass(m, x0, y0, z0);
     if (this.e.style === 'pro' && m === this.e.active) this.e.nextReceiver = m;               // 個人操作の選手が受け手なら、走り込みを手伝う
     if (!precise) { k.az += gauss() * S.passErr * 0.8 * Math.PI / 180; k.v *= 1 + gauss() * S.powerErr; } return p.startKick('kick', KickSolver.launch(k, 5), clamp((k.v - 12) / 20, 0.1, 1));
   }

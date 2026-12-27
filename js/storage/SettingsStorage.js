@@ -11,7 +11,7 @@ const DEFAULT_DATA = {
   version: 1,
   match: { home: 'DUB', away: 'KER', size: 15, half: 3, difficulty: 'club', rules: '2026', hooter: 'now', weather: 'clear', time: 'day', style: 'team', number: 14, tactic: 'balanced', awayTactic: 'auto', camera: 'broadcast' },
   team: { name: 'Japan', abbr: 'JPN', main: '#c8102e', sub: '#ffffff', shorts: '#ffffff', pattern: 'sash', tactic: 'balanced' },
-  assist: { autoSolo: false, autoSwitch: true },
+  assist: { simple: true, autoSolo: true, autoSwitch: true, kick: true },
   keys: {},
   audio: { volume: 0.75, muted: false },
   shootout: { away: 'KER', difficulty: 'club' },

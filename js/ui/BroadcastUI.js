@@ -28,7 +28,7 @@ class BroadcastUI {
   }
   hideBanner() { this.left = 0; this.el.tvBanner.classList.remove('show'); }
   /** セットプレーの操作案内。空文字で消す */
-  prompt(html) { if (this.cache.prompt === html) return; this.cache.prompt = html; if (html) this.el.prompt.innerHTML = html; this.el.prompt.classList.toggle('show', !!html); }
+  prompt(html) { if (InputManager.touch) html = html.replaceAll('方向キー', 'スティック'); if (this.cache.prompt === html) return; this.cache.prompt = html; if (html) this.el.prompt.innerHTML = html; this.el.prompt.classList.toggle('show', !!html); }
   /** 視点を切り替えたとき、画面の中央に名前を短く出す */
   viewName(v) { const el = this.el.viewName; el.innerHTML = `<strong>${v.title}</strong><span>${v.name}</span>`; el.classList.remove('show'); void el.offsetWidth; el.classList.add('show'); }
   /** 得点したチームの数字を一瞬強調する */

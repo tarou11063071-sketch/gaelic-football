@@ -45,7 +45,7 @@ class TrainingMode extends MatchManager {
     else { const a = (Math.random() - 0.5) * 1.3, R = 41 + Math.random() * 4; x = P.hx - Math.cos(a) * R; y = Math.sin(a) * R; }
     const f = this.drill === 'kickout' ? 0 : Math.atan2(-y, P.hx - x); p.reset(x - Math.cos(f) * 0.95, y - Math.sin(f) * 0.95, f); this.setPiece(this.drill === 'kickout' ? 'KICKOUT' : 'FREE_KICK', 'home', x, y, { delay: 0.1, taker: p }); e.ball.place(x, y); e.camera.update(0, e.focus(), true);
   }
-  promptFor() { return this.drill === 'kickout' ? `<b>ロングキックアウト</b> 方向キーで狙い、${keyCap('kick')} ${keyCap('high')} 長押しの長さで距離を合わせる` : `<b>2ポイントの的当て</b> 方向キーで狙い、${keyCap('high')} 長押しで高く蹴る`; }
+  promptFor() { return this.drill === 'kickout' ? `<b>ロングキックアウト</b> 方向キーで狙い、${this.e.assist.simple ? '' : keyCap('kick') + ' '}${keyCap('high')} 長押しの長さで距離を合わせる` : `<b>2ポイントの的当て</b> 方向キーで狙い、${keyCap('high')} 長押しで高く蹴る`; }
   get canGo() { return false; }
   score10(points, title, sub, kind) {
     if (this.wait > 0) return; this.shots++; this.points += points; this.tv.prompt(''); this.tv.banner(title, sub, kind, 1.7); this.wait = 1.9; this.waiting = () => this.shots >= 10 ? this.finish() : this.nextShot(); if (points) { this.e.pitch.cheer = Math.max(this.e.pitch.cheer, points / 6); this.e.sound.playCheer(Math.min(1, points / 6)); }

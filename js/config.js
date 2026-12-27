@@ -50,6 +50,19 @@ const CONFIG = {
     regrab: { kick: 0.50, pass: 0.40, tackled: 0.60, tackler: 0.22 }                    // 手放した直後に自分で取り直せない時間
   },
 
+  /* ----- 人の操作の補助 (ControlAssist) ----- */
+  assist: {
+    buffer: 0.40,                          // 先行入力をおぼえておく時間 (秒)
+    tackle: { lunge: 3.2, turn: 1.3, hold: 0.12 },                                      // 踏み込む距離 (m)、相手へ向き直る角度 (rad)、寄せ始めるまでの長押し
+    kick: { range: 54, lowRange: 24, goalAngle: 0.26, passAngle: 0.44, power: 3.6, pull: 0.80 },  // goalAngle = 枠の外側に許すずれ (rad)、power = 許す速さのずれ (m/s)、pull = 寄せる割合
+    /* かんたん操作: tap = 短押しと長押しの境目 (秒)、shot / low = シュート / ゴール狙いになる距離 (m)、turn = 蹴る方向へ向く速さ、mark = 立ち止まってマークになるまで (秒)、timed = 目印で離したときに残るばらつき */
+    simple: { tap: 0.24, shot: 46, low: 20, lowSpeed: 25, lowErr: 0.034, turn: 8, passAngle: 1.2, dashOn: 45, dashOff: 20, mark: 0.4, timed: 0.62 }
+  },
+  /** ゲームパッドで「かんたん」操作のとき */
+  padSimple: { 0: ['handpass'], 1: ['high'], 2: ['high'], 3: ['high'], 7: ['dash'], 8: ['view'], 12: ['up'], 13: ['down'], 14: ['left'], 15: ['right'] },
+  /** ゲームパッド (標準配置) のボタン番号 → 動作 */
+  pad: { 0: ['handpass'], 1: ['kick'], 2: ['solo', 'tackle'], 3: ['high'], 4: ['switch'], 5: ['mark'], 6: ['bounce'], 7: ['dash'], 8: ['view'], 12: ['up'], 13: ['down'], 14: ['left'], 15: ['right'] },
+
   /* ----- キー割り当て (KeyboardEvent.code)。日本語入力がオンでも反応する ----- */
   keys: {
     up: ['KeyW', 'ArrowUp'], down: ['KeyS', 'ArrowDown'], left: ['KeyA', 'ArrowLeft'], right: ['KeyD', 'ArrowRight'],
@@ -58,6 +71,7 @@ const CONFIG = {
     speed1: ['Digit1', 'Numpad1'], speed2: ['Digit2', 'Numpad2'], speed3: ['Digit3', 'Numpad3'], takeover: ['KeyT'], tacticHome: ['KeyZ'], tacticAway: ['KeyX'], nextWeather: ['KeyB'], nextTime: ['KeyN']   // 観戦用
   },
   /** 画面から割り当てを変えられる操作。移動 (WASD と矢印) とポーズ (Esc) は固定 */
+  keyNamesSimple: { handpass: 'パス / 選手切替', high: 'シュート / タックル', view: '視点切替', reset: 'やり直し' },
   keyNames: { dash: 'ダッシュ', solo: 'ソロ', bounce: 'バウンス', handpass: 'ハンドパス / パス要求', kick: 'キック', high: 'ハイシュート / シュート要求', tackle: 'タックル / GKの横っ飛び', switch: '選手切替', mark: 'マーク', view: '視点切替', reset: 'やり直し' },
 
   /* ----- チーム。色は sRGB。初期配置は右ゴールを攻める場合の座標 ----- */

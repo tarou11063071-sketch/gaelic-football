@@ -73,6 +73,11 @@ class MenuUI {
     if (!this.screen) return; const D = { ArrowUp: [0, -1], ArrowDown: [0, 1], ArrowLeft: [-1, 0], ArrowRight: [1, 0] }[ev.code], a = document.activeElement; if (!D) return;
     if (a && a.tagName === 'INPUT' && (a.type === 'text' || a.type === 'color' || D[0])) return; ev.preventDefault(); this.move(...D);
   }
+  /** ゲームパッド: c = 'up' | 'down' | 'left' | 'right' | 'ok' | 'back' | 'pause' */
+  padInput(c) {
+    const D = { up: [0, -1], down: [0, 1], left: [-1, 0], right: [1, 0] }[c], a = document.activeElement; if (this.binding) { this.binding = null; this.redraw(); return; }
+    if (D && a && a.type === 'range' && D[0]) { a.value = +a.value + D[0] * 0.05; a.dispatchEvent(new Event('input', { bubbles: true })); } else if (D) this.move(...D); else if (c === 'ok') { if (a && this.root.contains(a)) a.click(); } else if (c === 'back' || this.screen === 'pause') this.back();
+  }
   /** 矢印キー: その向きで最も近い項目へ移る */
   move(dx, dy) {
     const list = [...this.root.querySelectorAll('button:not([disabled]), input')].filter(el => el.offsetWidth > 0), a = document.activeElement; if (!list.includes(a)) { if (list[0]) list[0].focus(); return; }
@@ -101,6 +106,7 @@ class MenuUI {
     const old = this.value(path); this.put(path, typeof old === 'number' ? +v : typeof old === 'boolean' ? v === 'true' : v);
     const M = this.d.match, T = this.d.team; if (path === 'match.home' || path === 'team.tactic') { if (M.home === 'CUSTOM') M.tactic = T.tactic; } if (path === 'match.away' || path === 'team.tactic') { if (M.away === 'CUSTOM') M.awayTactic = T.tactic; }   // カスタムチームは、自分の戦術プリセットで始める
     if (path.startsWith('team.')) this.teamChanged(); if (path === 'match.size') { this.d.match.number = Math.min(this.d.match.number, this.d.match.size); this.redraw(); } else if (['match.style', 'match.home', 'match.away', 'shootout.away', 'match.number'].includes(path)) this.redraw();
+    if (path === 'assist.simple') { this.e.syncAssist(); this.redraw(); }
     if (path === 'match.time' || path === 'match.weather') this.e.set(path.slice(6), this.value(path));                   // 背景の試合にもすぐ反映して、見た目を確かめられるようにする
   }
   /** ポーズ中に選んだ */
@@ -139,7 +145,7 @@ class MenuUI {
     else if (name === 'sub') { const p = e.home.find(q => q.id === b.dataset.id); if (p && e.substitute(p)) this.redraw(); }
     else if (name === 'mute') { e.sound.unlock(); e.sound.setMuted(!e.sound.isMuted); this.d.audio.muted = e.sound.isMuted; this.store.save(); e.ui.syncSound(); this.redraw(); }
     else if (name === 'defaultKeys') { this.d.keys = {}; this.applyKeys(); this.redraw(); this.note('キーを最初の割り当てに戻しました'); }
-    else if (name === 'wipe') { if (sure('もう一度押すと、すべて消えます')) { this.store.reset(); this.applyKeys(); e.assist = this.d.assist; e.sound.setVolume(this.d.audio.volume); e.sound.setMuted(false); e.ui.syncSound(); this.redraw(); this.note('保存したデータを消しました'); } }
+    else if (name === 'wipe') { if (sure('もう一度押すと、すべて消えます')) { this.store.reset(); this.applyKeys(); e.assist = this.d.assist; e.syncAssist(); e.sound.setVolume(this.d.audio.volume); e.sound.setMuted(false); e.ui.syncSound(); this.redraw(); this.note('保存したデータを消しました'); } }
   }
 
   /* ----- 部品 ----- */
@@ -154,7 +160,7 @@ class MenuUI {
   numberPick(size, live) {
     const cur = live ? this.e.lockNumber : this.d.match.number, list = FORMATIONS[size]; return `<div class="numbers" ${live ? 'data-live="number"' : 'data-path="match.number"'} role="group" aria-label="操作する選手">${ROLE_GROUPS.map(([g, roles]) => `<div><span>${g}</span>${list.filter(l => roles.includes(l[1])).map(l => `<button type="button" data-v="${l[0]}" aria-pressed="${l[0] === cur}">${l[0]}</button>`).join('')}</div>`).join('')}</div>`;
   }
-  styleNote(s) { return { team: `ボールに近い味方を操作。${keyName('switch')} か Tab で切り替え`, pro: `選んだ 1 人だけを最後まで操作。味方が持っているときは ${keyName('handpass')} でパス、${keyName('high')} でシュートを要求`, watch: '両チームとも CPU。再生速度・戦術・天候を変えられ、途中から乱入できる' }[s]; }
+  styleNote(s) { return { team: this.e.assist.simple ? `ボールに近い味方を操作。${keyName('handpass')} と ${keyName('high')} の 2 つで、攻めも守りもできる` : this.e.hasKeys ? `ボールに近い味方を操作。${keyName('switch')} か Tab で切り替え` : 'ボールに近い味方を操作。「切替」で選手を変える', pro: `選んだ 1 人だけを最後まで操作。味方が持っているときは ${keyName('handpass')} でパス、${keyName('high')} でシュートを要求`, watch: '両チームとも CPU。再生速度・戦術・天候を変えられ、途中から乱入できる' }[s]; }
 
   /* ----- タイトル ----- */
   titleHtml() {
@@ -167,9 +173,9 @@ class MenuUI {
 
   /* ----- クイックマッチ ----- */
   quickHtml() {
-    const m = this.d.match, touch = !this.e.hasKeys; return `<div class="scr form">${this.head('QUICK MATCH', 'チームと条件を選びます。次に開いたときも同じ設定で始められます')}
+    const m = this.d.match; return `<div class="scr form">${this.head('QUICK MATCH', 'チームと条件を選びます。次に開いたときも同じ設定で始められます')}
       <div class="cols"><section>${this.teamPick('match.home', '自チーム')}${this.teamPick('match.away', '相手チーム')}</section>
-      <section>${this.row('操作スタイル', this.seg('match.style', MENU_LABELS.style, { value: touch ? 'watch' : m.style }))}<p class="tip">${touch ? 'この端末にはキーボードが無いため、観戦で始まります' : this.styleNote(m.style)}</p>${m.style === 'pro' && !touch ? this.row('操作する選手', this.numberPick(m.size), `${m.number}番`) : ''}
+      <section>${this.row('操作スタイル', this.seg('match.style', MENU_LABELS.style))}<p class="tip">${this.styleNote(m.style)}</p>${m.style === 'pro' ? this.row('操作する選手', this.numberPick(m.size), `${m.number}番`) : ''}
         ${this.opt('視点', 'camera', { two: true })}<div class="duo">${this.opt('人数', 'size')}${this.opt('前後半の長さ', 'half')}</div>${this.opt('相手の強さ', 'difficulty')}<div class="duo">${this.opt('ルール', 'rules')}${this.opt('時間切れ', 'hooter')}</div></section>
       <section>${this.opt('自チームの戦術', 'tactic')}${this.opt('相手の戦術', 'awayTactic', { hint: '自動は点差で変化' })}${this.opt('天候', 'weather')}${this.opt('時間帯', 'time')}</section></div>
       <footer class="go"><button type="button" class="primary" data-act="startQuick" data-first>試合開始</button></footer></div>`;
@@ -194,12 +200,12 @@ class MenuUI {
     return `<div class="scr form">${this.head('SHOOTOUT', '両チームが 1 本ずつ交互に蹴る 5 本勝負')}
       <div class="cols two"><section>${this.teamPick('match.home', '自チーム')}${this.teamPick('shootout.away', '相手チーム')}</section>
       <section><table class="rule"><tbody><tr><th>1・3・5 本目</th><td>11m ペナルティ</td><td>ゴール 3 点<br>バーの上 1 点</td></tr><tr><th>2・4 本目</th><td>40m アークの外</td><td>枠を通れば 2 点</td></tr><tr><th>5 本で同点</th><td colspan="2">決着がつくまで 1 本ずつ続ける</td></tr></tbody></table>
-      <p class="tip">${this.e.hasKeys ? `相手が蹴る番では GK を操作します。キッカーの体の向きを読み、方向キー + ${keyName('tackle')} で横っ飛びしてください` : 'この端末にはキーボードが無いため、観戦で始まります'}</p>${this.opt('相手の強さ', 'difficulty', { root: 'shootout' })}<div class="duo">${this.opt('天候', 'weather')}${this.opt('時間帯', 'time')}</div></section></div>
+      <p class="tip">相手が蹴る番では GK を操作します。キッカーの体の向きを読み、${this.e.hasKeys ? `方向キー + ${keyName(this.e.assist.simple ? 'high' : 'tackle')}` : 'スティックを倒して「横っ飛び」'} で止めてください</p>${this.opt('相手の強さ', 'difficulty', { root: 'shootout' })}<div class="duo">${this.opt('天候', 'weather')}${this.opt('時間帯', 'time')}</div></section></div>
       <footer class="go"><button type="button" class="primary" data-act="startShootout" data-first>キック開始</button></footer></div>`;
   }
   trainingHtml() {
-    const R = this.d.records, keys = this.e.hasKeys, cur = keys ? this.d.training.drill : 'lab', best = (v, u) => v ? `<em>ベスト ${v}${u}</em>` : '', card = (id, t, s, b) => `<button type="button" class="drill" data-v="${id}" aria-pressed="${id === cur}"${keys || id === 'lab' ? '' : ' disabled'}><b>${t}</b><span>${s}</span>${b || ''}</button>`;
-    return `<div class="scr form">${this.head('TRAINING', keys ? '反則や得点のあとも止まらず、すぐ続けられます' : 'この端末にはキーボードが無いため、指で引いて蹴る「キック実験室」を選べます')}
+    const R = this.d.records, cur = this.d.training.drill, best = (v, u) => v ? `<em>ベスト ${v}${u}</em>` : '', card = (id, t, s, b) => `<button type="button" class="drill" data-v="${id}" aria-pressed="${id === cur}"><b>${t}</b><span>${s}</span>${b || ''}</button>`;
+    return `<div class="scr form">${this.head('TRAINING', '反則や得点のあとも止まらず、すぐ続けられます')}
       <div class="drills" data-path="training.drill" role="group" aria-label="練習の種類">${card('free', 'フリー練習', '味方 3 人と自由に攻める')}${card('combo', '連続ソロ＆バウンス', '反則せずに続けた回数を記録', best(R.comboBest, ' 回'))}${card('target', '2ポイントの的当て', '40m アークの外から 10 本', best(R.targetBest, ' 点'))}${card('kickout', 'ロングキックアウト', '的の近くへ 10 本落とす', best(R.kickoutBest, ' 点'))}${card('dummy', '基本練習', '動かない相手と 5 対 5。操作の確認に')}${card('lab', 'キック実験室', 'マウスや指で引いて、弾道と回転を試す')}</div>
       <div class="cols two"><section>${this.opt('相手', 'foes', { root: 'training', hint: 'フリー・連続・的当てで有効' })}${this.opt('相手の強さ', 'difficulty')}</section><section>${this.opt('天候', 'weather')}${this.opt('時間帯', 'time')}</section></div>
       <footer class="go"><button type="button" class="primary" data-act="startTraining" data-first>練習開始</button></footer></div>`;
@@ -219,10 +225,10 @@ class MenuUI {
   settingsHtml() {
     const A = this.d.assist, mut = this.e.sound.isMuted, on = [['true', 'ON'], ['false', 'OFF']];
     return `<div class="scr form">${this.head('SETTINGS', '変更はすぐ保存されます')}${this.e.frozen ? '' : this.tabs('settings')}
-      <div class="cols two"><section><h3>アシスト</h3>${this.row('オートソロ', this.seg('assist.autoSolo', on), '4 歩目で自動的にソロ')}${this.row('選手の自動切替', this.seg('assist.autoSwitch', on), '相手に渡ると、近い味方へ')}
+      <div class="cols two"><section><h3>操作方法</h3>${this.row('ボタンの数', this.seg('assist.simple', [['true', 'かんたん'], ['false', 'くわしい']]), A.simple ? '移動と 2 ボタン' : 'すべてのキー')}<p class="tip">${A.simple && !this.e.hasKeys ? '「パス」は長押しで遠くへ。「シュート」は近くで短く押すとゴール狙い、長く押すとバーの上<br>ボールが無いときは「選手切替」と「タックル」に変わる。タックルは長押しで追いかける<br>ソロ、ダッシュ、蹴る強さは自動。マークは捕ったあと立ち止まる' : A.simple ? `ボールあり: ${keyName('handpass')} パス（長押しで遠くへ）、${keyName('high')} シュート（近くで短く押すとゴール狙い、長く押すとバーの上）<br>ボールなし: ${keyName('handpass')} 選手切替、${keyName('high')} タックル（長押しで追いかける）<br>ソロ、ダッシュ、蹴る強さは自動。マークは捕ったあと立ち止まる` : 'ソロ、バウンス、ダッシュ、キックの種類と強さを自分で操作する'}</p>${A.simple ? '' : this.row('オートソロ', this.seg('assist.autoSolo', on), '4 歩目で自動的にソロ。キック中は踏ん張る') + this.row('キック補助', this.seg('assist.kick', on), '向きと強さを、枠や味方へ寄せる')}${this.row('選手の自動切替', this.seg('assist.autoSwitch', on), '相手に渡ると、近い味方へ')}
         <h3>サウンド</h3><div class="row"><div class="lab"><span>音量</span><output data-out="volume">${Math.round(this.d.audio.volume * 100)}%</output></div><input type="range" min="0" max="1" step="0.05" value="${this.d.audio.volume}" data-path="audio.volume" aria-label="音量"></div><button type="button" class="ghost" data-act="mute">${mut ? '消音を解除する' : '消音にする'}</button>
         <h3>データ</h3><p class="tip">${this.store.persistent ? '設定・チーム・選手権の進行・記録は、このブラウザに保存されます' : 'このブラウザでは保存できないため、閉じると設定が消えます'}</p><button type="button" class="ghost" data-act="wipe">保存したデータをすべて消す</button></section>
-      <section><h3>キー割り当て</h3><div class="binds">${Object.entries(CONFIG.keyNames).map(([k, n]) => `<div><span>${n}</span><button type="button" data-bind="${k}">${keyName(k)}</button></div>`).join('')}<div><span>移動</span><b>WASD / 矢印</b></div><div><span>ポーズ</span><b>Esc</b></div></div><p class="note" role="status">変えたい操作を選んでから、キーを押してください</p><button type="button" class="ghost" data-act="defaultKeys">最初の割り当てに戻す</button></section></div></div>`;
+      <section><h3>ゲームパッド</h3><p class="tip">つなぐだけで使えます。${A.simple ? '左スティックで移動、A パス / 切替、B シュート / タックル、BACK 視点、START ポーズ' : '左スティックで移動、RT ダッシュ、A パス、B キック、Y シュート、X ソロ / タックル、LT バウンス、LB 切替、RB マーク、BACK 視点、START ポーズ'}</p><h3>キー割り当て</h3><div class="binds">${Object.entries(A.simple ? CONFIG.keyNamesSimple : CONFIG.keyNames).map(([k, n]) => `<div><span>${n}</span><button type="button" data-bind="${k}">${keyName(k)}</button></div>`).join('')}<div><span>移動</span><b>WASD / 矢印</b></div><div><span>ポーズ</span><b>Esc</b></div></div><p class="note" role="status">変えたい操作を選んでから、キーを押してください</p><button type="button" class="ghost" data-act="defaultKeys">最初の割り当てに戻す</button></section></div></div>`;
   }
   recordsHtml() {
     const R = this.d.records, row = (n, v, s) => `<tr><th scope="row">${n}<small>${s}</small></th><td>${v}</td></tr>`;
@@ -233,7 +239,7 @@ class MenuUI {
   pauseHtml() {
     const e = this.e, full = e.matchMode && e.match.full, live = (g, v, o = {}) => this.row(o.label, this.seg(g, MENU_LABELS[g], { live: true, value: v, two: o.two })), quit = { cup: 'トーナメント表へ戻る', training: '練習の選択へ戻る', lab: '練習の選択へ戻る' }[e.session] || 'タイトルへ戻る', left = full ? CONFIG.match.subs - e.match.subs.home : 0;
     return `<div class="scr pause"><section class="pmenu"><h2>PAUSE</h2><button type="button" class="primary" data-act="resume" data-first>再開する</button>${full && !e.autoPlay ? `<button type="button" class="ghost" data-go="subs">選手交代（残り ${left}）</button>` : ''}<button type="button" class="ghost" data-go="settings">操作と設定</button><button type="button" class="ghost" data-act="restart">最初からやり直す</button><button type="button" class="ghost" data-act="quit">${quit}</button></section>
-      <section class="popts">${live('camera', e.camera.mode, { label: '視点', two: true })}${full && e.hasKeys ? live('style', e.style, { label: '操作スタイル' }) + `<p class="tip">${this.styleNote(e.style)}</p>` + (e.style === 'pro' ? this.row('操作する選手', this.numberPick(e.size, true), `${e.lockNumber}番`) : '') : ''}
+      <section class="popts">${live('camera', e.camera.mode, { label: '視点', two: true })}${full ? live('style', e.style, { label: '操作スタイル' }) + `<p class="tip">${this.styleNote(e.style)}</p>` + (e.style === 'pro' ? this.row('操作する選手', this.numberPick(e.size, true), `${e.lockNumber}番`) : '') : ''}
         ${full ? `<div class="duo">${live('tactic', e.tactic, { label: `${CONFIG.teams.home.abbr} の戦術` })}${e.autoPlay ? live('awayTactic', e.awayTactic, { label: `${CONFIG.teams.away.abbr} の戦術` }) : ''}</div>` : ''}<div class="duo">${live('weather', e.weather.type, { label: '天候' })}${live('time', e.light.time, { label: '時間帯' })}</div>
         <div class="row"><div class="lab"><span>音量</span><output data-out="volume">${Math.round(this.d.audio.volume * 100)}%</output></div><input type="range" min="0" max="1" step="0.05" value="${this.d.audio.volume}" data-path="audio.volume" aria-label="音量"></div></section></div>`;
   }

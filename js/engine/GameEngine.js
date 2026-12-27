@@ -21,7 +21,7 @@ class GameEngine {
     this.style = 'team'; this.lockNumber = this.store.data.match.number; this.locked = null; this.speedScale = 1; this.frozen = false; this.session = 'lab'; this.assist = this.store.data.assist;   // locked = 個人操作で固定した選手
     this.dir = { home: 1, away: -1 }; this.fm = new FormationManager(this.size); this.rules = new RuleEngine(); this.tv = new BroadcastUI(this); this.league = new MatchManager(this, this.rules, this.tv); this.shootout = new ShootoutMode(this, this.rules, this.tv); this.training = new TrainingMode(this, this.rules, this.tv); this.match = this.league; this.cup = new TournamentManager(this.store, this.teams); this.ai = new AIController(this, this.fm); this.minimap = new MinimapRenderer($('minimap'));
     this.referee = new Player({ id: 'ref', team: 'ref', number: '', role: 'REF', x: 0, y: 4 }); this.createPlayers();
-    this.kicker = new KickController(this, this.canvas); this.ui = new UIPanel(this); this.menu = new MenuUI(this);
+    this.kicker = new KickController(this, this.canvas); this.touch = new TouchControls(this); this.helper = new ControlAssist(this); this.ui = new UIPanel(this); this.menu = new MenuUI(this);
     this.ball.onBounce = v => { if (v > 1.2) this.sound.playSoloBounce(clamp(v / 12, 0.15, 0.8)); this.rules.bounce(); if (this.matchMode) this.match.onBounce(this.ball); const b = this.ball, h = Math.hypot(b.vx, b.vy) || 1; if (v > 1.4) this.particles.burst(b.x, b.y, b.vx / h, b.vy / h, clamp((v - 1) / 17, 0, 0.8), this.weather.wet, TextureFactory.wear(b.x, b.y)); };
     this.ball.onHit = (name, v) => { this.sound.playPostHit(clamp(v / 14, 0.2, 1)); if (this.phase === 'flight' && v > 2 && this.matchMode) this.tv.banner(name === 'bar' ? 'CROSSBAR' : 'POST', '跳ね返りはそのまま続行', 'info', 1.2); else if (this.phase === 'flight' && v > 2) this.ui.toast(name === 'bar' ? 'CROSSBAR（クロスバー直撃）' : 'POST（ポスト直撃）', '跳ね返りはそのまま続行', '#e8e6dc', 1.5); };
     addEventListener('resize', () => this.resize()); document.addEventListener('visibilitychange', () => { if (document.hidden) this.pause(true); });
@@ -34,7 +34,7 @@ class GameEngine {
     const A = this.store.data.audio; this.sound.setVolume(A.volume); this.sound.setMuted(A.muted);
     this.set('time', 'day'); this.set('weather', 'clear'); this.set('camera', 'broadcast');
     this.ui.syncKick(); this.ui.syncWind(); this.ui.syncScore(); this.ui.syncSound(); this.resize();
-    this.toTitle(); this.settle();
+    this.syncAssist(); this.toTitle(); this.settle();
     $('loading').classList.add('done');
     let last = performance.now();
     const loop = now => { const dt = clamp((now - last) / 1000, 0, 0.1); last = now; if (!this.paused) { this.watchSpeed(dt); this.advance(dt); this.render(); } requestAnimationFrame(loop); };
@@ -42,8 +42,14 @@ class GameEngine {
   }
   /** 1 フレーム分進める。ポーズ中は光・天候・カメラだけ動かし、観戦の倍速は 2 回に分けて進める */
   advance(dt) {
+    this.input.poll(); this.padCommands();
     this.menu.frame(dt); if (this.frozen) { this.idle(dt); return; }
     const k = this.autoPlay ? this.speedScale : 1, n = k > 1 ? 2 : 1; for (let i = 0; i < n; i++) this.update(dt * k / n);
+  }
+  /** ゲームパッドのスタートと、メニュー・集計表での操作 */
+  padCommands() {
+    const L = this.input.padMenu; if (!L.length) return;
+    for (const c of L.splice(0)) { if (this.menu.screen) this.menu.padInput(c); else if (c === 'pause') this.pause(true); else if (c === 'ok' && this.matchMode && ['HALFTIME', 'FULLTIME'].includes(this.match.state)) this.cardAction(0); }
   }
   idle(dt) { this.dt = 0; this.light.update(dt, this.weather); this.weather.update(dt); this.camera.update(dt, this.focus()); this.ui.frame(this.camera, this.weather); if (this.matchMode) this.tv.hud(this.match, 0); this.input.endFrame(); }
 
@@ -53,7 +59,7 @@ class GameEngine {
     this.begin(kind, this.league); this.teams.apply(c.home, c.away); this.tv.syncTeams();
     for (const g of ['weather', 'time', 'rules', 'hooter', 'difficulty', 'tactic', 'awayTactic', 'camera', 'speed']) if (g === 'speed' || c[g] !== undefined) this.set(g, g === 'speed' ? '1' : c[g]);
     this.match.halfMinutes = +c.half; this.size = +c.size; this.fm.setSize(this.size); this.rules.size = this.size; for (const [g, v] of [['half', c.half], ['size', c.size]]) this.ui.syncGroup(g, String(v));
-    this.setStyle(kind === 'demo' || !this.hasKeys ? 'watch' : c.style, c.number); this.setControl('match'); this.enter();
+    this.setStyle(kind === 'demo' ? 'watch' : c.style, c.number); this.setControl('match'); this.enter();
   }
   startQuick() { this.startMatch('quick', this.store.data.match); }
   /** タイトルの裏で流す、CPU 同士の試合 */
@@ -69,10 +75,9 @@ class GameEngine {
   /** ペナルティと 2 ポイントの対決。o = { home, away, difficulty, decider: 選手権の同点決着か } */
   startShootout(o) {
     this.begin(o.decider ? 'cup' : 'shootout', this.shootout); this.teams.apply(o.home, o.away); this.tv.syncTeams(); const m = this.store.data.match; if (!o.decider) { this.set('weather', m.weather); this.set('time', m.time); }
-    this.set('difficulty', o.difficulty); this.set('camera', 'endline'); this.shootout.decider = !!o.decider; this.setStyle(!this.hasKeys || o.style === 'watch' ? 'watch' : 'team'); this.setControl('match'); this.enter();
+    this.set('difficulty', o.difficulty); this.set('camera', 'endline'); this.shootout.decider = !!o.decider; this.setStyle(o.style === 'watch' ? 'watch' : 'team'); this.setControl('match'); this.enter();
   }
   startTraining(o) {
-    if (!this.hasKeys) o = { ...o, drill: 'lab' };          // キーボードの無い端末では、指で引いて蹴る練習だけ
     if (o.drill === 'dummy' || o.drill === 'lab') { this.startLab(o.drill === 'lab' ? 'mouse' : 'player'); return; }
     this.begin('training', this.training); const m = this.store.data.match; this.teams.apply(m.home, m.away === m.home ? 'KER' : m.away); this.tv.syncTeams(); this.set('weather', m.weather); this.set('time', m.time); this.set('rules', m.rules); this.set('difficulty', m.difficulty); this.set('camera', o.drill === 'target' || o.drill === 'kickout' ? 'endline' : m.camera);
     this.training.drill = o.drill; this.training.foes = o.foes; this.setStyle('team'); this.setControl('match'); this.enter();
@@ -141,7 +146,7 @@ class GameEngine {
   /** V キーとボタン: 次の視点へ */
   nextView() { this.choose('camera', this.camera.nextMode()); }
   /** キーボードを使える端末か。無ければ観戦から始める */
-  get hasKeys() { return matchMedia('(any-hover: hover)').matches; }
+  get hasKeys() { return !InputManager.touch; }
 
   /* ----- 操作スタイル ----- */
   setStyle(v, number) {
@@ -262,7 +267,6 @@ class GameEngine {
     for (const p of this.bench) { go(p, p.target, 0.8); p.lookAt = b; p.step(dt, null); p.constrain(this.posts); }
   }
   setControl(mode) {
-    if (mode === 'match' && !this.hasKeys && !this.autoPlay) this.setStyle('watch');
     if (this.matchMode && mode !== 'match') this.match.stop();
     this.mode = mode; this.ballView.visual = mode !== 'mouse' ? CONFIG.ball.visualHeld : CONFIG.ball.visual; this.input.enabled = mode !== 'mouse'; this.input.clear(); this.ui.syncControl(mode); this.ui.setPlacing(false);
     this.dropAll();
@@ -285,11 +289,13 @@ class GameEngine {
     const P = CONFIG.pitch, b = this.ball, o = this.outAt; b.place(clamp(o.x, 1.5 - P.hx, P.hx - 1.5), clamp(o.y, 1.5 - P.hy, P.hy - 1.5)); this.origin = { x: b.x, y: b.y }; this.shotLive = false; this.clearPlay();
   }
   /** 観戦から、チーム操作に乱入する */
-  takeControl() { if (!this.autoPlay || this.session === 'demo' || !this.hasKeys) return; this.setStyle('team'); if (this.matchMode && this.match.full) { const b = this.ball, h = b.carriedBy; this.control(h && h.team === 'home' ? h : AIController.nearest(this.home, b.x, b.y).p); } this.tv.banner('TAKE CONTROL', `${CONFIG.teams.home.abbr} の操作を開始`, 'info', 1.6); }
-  /** ボールに最も近いホームの選手へ切り替える */
+  takeControl() { if (!this.autoPlay || this.session === 'demo') return; this.setStyle('team'); if (this.matchMode && this.match.full) { const b = this.ball, h = b.carriedBy; this.control(h && h.team === 'home' ? h : AIController.nearest(this.home, b.x, b.y).p); } this.tv.banner('TAKE CONTROL', `${CONFIG.teams.home.abbr} の操作を開始`, 'info', 1.6); }
+  /** 操作方法 (かんたん / くわしい) を画面と入力へ反映する */
+  syncAssist() { const s = this.assist.simple; $('app').classList.toggle('easy', s); InputManager.pad = s ? CONFIG.padSimple : CONFIG.pad; this.helper.clear(); this.active.charge = null; this.chargeKey = null; this.ui.layout(); }
+  /** ボールに最も近いホームの選手へ切り替える。すでに最も近ければ、2 番目の選手へ */
   switchPlayer() {
     if (this.locked || this.active.ball || (this.match.sp && this.match.sp.taker === this.active)) return;
-    const b = this.ball, d = p => Math.hypot(p.x - b.x, p.y - b.y) + (this.matchMode && p.isKeeper ? 9 : 0); this.control(this.home.reduce((a, p) => d(p) < d(a) ? p : a));
+    const b = this.ball, d = p => Math.hypot(p.x - b.x, p.y - b.y) + (this.matchMode && p.isKeeper ? 9 : 0); const L = [...this.home].sort((a, p) => d(a) - d(p)); this.control(L[0] === this.active && this.assist.simple && L[1] ? L[1] : L[0]);
   }
   control(p) { if (p === this.active || (this.locked && p !== this.locked)) return; const old = this.active; old.charge = null; old.intent = { x: 0, y: 0, dash: false }; this.active = p; this.chargeKey = null; if (this.receiver === p) this.receiver = null; }
   /** タックルの練習用: 近くのアウェイ選手にボールを持たせる */
@@ -308,18 +314,11 @@ class GameEngine {
       if (I.pressed('cancel')) { this.kicker.cancel(); this.ui.setPlacing(false); }
       I.endFrame(); return;
     }
-    if (I.pressed('switch')) this.switchPlayer();
-    if (this.matchMode && this.handleMatchInput(I)) { this.ui.syncGuide(I, this.active); I.endFrame(); return; }
+    if (I.pressed('switch') && !this.assist.simple) this.switchPlayer();
+    if (this.matchMode && this.handleMatchInput(I)) { this.helper.clear(); this.ui.syncGuide(I, this.active); I.endFrame(); return; }
     const q = this.active, m = this.camera.toPitch(I.moveVector()); q.intent = { x: m.x, y: m.y, dash: I.isDown('dash') }; q.lookAt = null;
     if (I.pressed('cancel')) { q.charge = null; this.chargeKey = null; }
-    if (I.pressed('solo')) q.startSolo();
-    if (I.pressed('bounce')) q.startBounce();
-    if (this.assist.autoSolo && q.hasBall && q.steps >= CONFIG.steps.limit && !q.isBusy && !q.charge) q.startSolo();   // オートソロ: 4 歩目で自動的にソロ
-    if (this.canCall) { if (I.pressed('handpass') || I.pressed('kick')) q.requestPass(); else if (I.pressed('high')) q.requestShot(); }
-    else if (I.pressed('handpass')) q.startHandpass(this.home);
-    if (I.pressed('tackle') && !(this.matchMode && this.keeperDive(q, m))) q.startTackle();
-    for (const key of ['kick', 'high']) if (I.pressed(key) && q.startCharge(key)) this.chargeKey = key;
-    if (!q.charge) this.chargeKey = null; else if (this.chargeKey && !I.isDown(this.chargeKey)) { q.releaseCharge(); this.chargeKey = null; }
+    this.helper.drive(q, m, I, dt);
     this.ui.syncGuide(I, q); I.endFrame();
   }
 
@@ -327,12 +326,12 @@ class GameEngine {
   handleMatchInput(I) {
     const M = this.match, p = this.active, sp = M.sp; if (this.autoPlay) { this.handleWatchInput(I); return true; } if (!this.home.includes(p)) return true;       // 退場中
     if (sp && sp.taker === p) {                            // 自分のセットプレー
-      if (I.pressed('solo') && M.soloAndGo(p)) return true; if (!sp.ready) return true;
+      if (!this.assist.simple && I.pressed('solo') && M.soloAndGo(p)) return true; if (!sp.ready) return true;
       if (I.pressed('handpass') && !M.full) return true;
       if (I.pressed('handpass')) { const t = this.ai.assistTarget(p, sp), S = this.ai.skill('home'); if (sp.type === 'KICKOUT') { const to = this.ai.keeper.kickout(p, S, t && t.player || this.ai.keeper.kickoutTarget(p, S)); if (to) this.nextReceiver = to; } else if (t && sp.type !== 'PENALTY') { this.nextReceiver = t.player; this.ai.kickPass(p, t.player, S, sp.x, sp.y, this.ball.r, true); } return true; }
       return false;
     }
-    if (I.pressed('mark') && M.declareMark(p)) return true;
+    if (!this.assist.simple && I.pressed('mark') && M.declareMark(p)) return true;
     return M.state === 'THROW_IN' || M.state === 'HALFTIME' || M.state === 'FULLTIME';
   }
 
@@ -448,7 +447,7 @@ class GameEngine {
     this.particles.update(dt, this.weather); this.umpires.forEach(u => u.update(dt, this.time)); if (this.ball.carriedBy) this.ballView.trail.length = 0; else this.ballView.pushTrail(this.ball, dt);
     if (this.playerMode) for (const p of this.drawn()) this.playerView.update(p, dt, this.time); if (this.style === 'pro') this.guideZone(dt);
     if (this.session === 'demo' && this.match.state === 'FULLTIME' && this.match.t > 4) { this.startDemo(); return; }
-    this.camera.update(dt, this.focus()); this.ui.frame(this.camera, this.weather); if (this.matchMode) this.tv.frame(this.match, dt);
+    this.touch.frame(); this.camera.update(dt, this.focus()); this.ui.frame(this.camera, this.weather); if (this.matchMode) this.tv.frame(this.match, dt);
   }
   /** 個人操作の担当エリア: ボールの位置と戦術から決まる、この選手がいるべき場所 */
   guideZone(dt) {
@@ -516,7 +515,7 @@ class GameEngine {
   }
 
   /** パスの相手の目印。セットプレーでは J で蹴る相手 */
-  passHint(P) { if (!P.hasBall || P.charge || (this.matchMode && this.autoPlay)) return null; const sp = this.match.sp; if (P.placed) return sp && sp.ready && sp.type !== 'PENALTY' ? this.ai.assistTarget(P, sp) : null; return P.passTarget(this.home); }
+  passHint(P) { const plan = this.helper.plan; if (P.charge && plan && plan.mate) return { player: plan.mate }; if (!P.hasBall || P.charge || (this.matchMode && this.autoPlay)) return null; const sp = this.match.sp; if (P.placed) return sp && sp.ready && sp.type !== 'PENALTY' ? this.ai.assistTarget(P, sp) : null; return this.assist.simple ? this.helper.handTarget(P, P.intent) : P.passTarget(this.home); }
 
   /** 照明塔のにじみ */
   drawLampGlow(W, H) {

@@ -258,12 +258,13 @@ class PlayerRenderer {
       this.band(br, p.x, p.y, on ? (last ? 0.66 : 0.70) : 0.74, on ? (last ? 0.94 : 0.88) : 0.82, a0, a1, c);
     }
     if (target) { const m = target.player; this.band(br, m.x, m.y, 0.68, 0.74, 0, TAU, `rgba(${HUD.cyan},.75)`); }
-    if (p.charge) {                                        // 照準の矢印 + 緑 → 黄 → 赤のパワー
+    if (p.charge && !(p.charge.quiet && p.charge.t < CONFIG.assist.simple.tap)) {   // 照準の矢印 + 緑 → 黄 → 赤のパワー
       const k = p.chargeRatio, c = Math.cos(p.facingAngle), s = Math.sin(p.facingAngle), LEN = 7, at = (f, r, z = 0.01) => [p.x + c * f + s * r, p.y + s * f - c * r, z], a = {}, b = {}, r0 = 1.05, r1 = r0 + LEN, w = f => lerp(0.20, 0.42, (f - r0) / LEN);
       br.poly([at(r0, -w(r0) - 0.05), at(r1, -w(r1) - 0.05), at(r1, w(r1) + 0.05), at(r0, w(r0) + 0.05)], 'rgba(6,12,10,.50)');
       if (br.cam.project(...at(r0, 0), a) && br.cam.project(...at(r1, 0), b)) {
         const g = ctx.createLinearGradient(a.x, a.y, b.x, b.y); g.addColorStop(0, 'rgb(58,206,96)'); g.addColorStop(0.5, 'rgb(250,214,62)'); g.addColorStop(1, 'rgb(240,58,40)');
         const e = r0 + LEN * Math.max(k, 0.03); br.poly([at(r0, -w(r0)), at(e, -w(e)), at(e, w(e)), at(r0, w(r0))], g);
+        if (p.charge.ideal != null) { const i = r0 + LEN * p.charge.ideal, good = Math.abs(k - p.charge.ideal) < 0.12; for (const [f, h, c] of [[i - 0.34, i - 0.18, 0], [i + 0.18, i + 0.34, 0]]) br.poly([at(f, -0.78), at(h, -0.78), at(h, 0.78), at(f, 0.78)], good ? `rgba(${HUD.cyan},1)` : 'rgba(255,255,255,.95)'); }   // ちょうどよい強さの目印
         const tip = k >= 1 ? `rgba(${HUD.red},${(0.65 + 0.35 * blink).toFixed(2)})` : 'rgba(255,255,255,.92)'; br.poly([at(r1 + 0.12, -0.85), at(r1 + 1.35, 0), at(r1 + 0.12, 0.85)], tip);
       }
       ctx.setLineDash([5, 7]); ctx.lineWidth = 1.4; ctx.strokeStyle = 'rgba(255,255,255,.40)'; ctx.beginPath(); let open = false; for (let f = r1 + 1.6; f < 46; f += 4) if (br.cam.project(...at(f, 0), a)) { open ? ctx.lineTo(a.x, a.y) : ctx.moveTo(a.x, a.y); open = true; } ctx.stroke(); ctx.setLineDash([]);

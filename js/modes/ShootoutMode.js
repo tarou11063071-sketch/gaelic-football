@@ -31,7 +31,10 @@ class ShootoutMode extends MatchManager {
     e.ball.place(q.x, q.y); e.camera.update(0, e.focus(), true);                    // 1 本ごとに、中継のように画面を切り替える
     this.tv.banner(n >= 5 ? 'SUDDEN DEATH' : `${CONFIG.teams[t].abbr} - KICK ${n + 1}`, this.kind === 'PEN' ? '11m ペナルティ。ゴールで 3 点、バーの上は 1 点' : '40m アークの外から。枠を通れば 2 点', this.kind === 'PEN' ? 'info' : 'two', 1.7);
   }
-  promptFor() { return this.kind === 'PEN' ? `<b>ペナルティ</b> 方向キーで狙い、${keyCap('kick')} 長押しで低く、${keyCap('high')} 長押しで高く蹴る` : `<b>2ポイントキック</b> 方向キーで狙い、${keyCap('high')} を長く押して高く蹴る`; }
+  promptFor() {
+    if (this.e.assist.simple) return this.kind === 'PEN' ? `<b>ペナルティ</b> 方向キーで狙い、${keyCap('high')} を短く押すとゴール、長く押すとバーの上` : `<b>2ポイントキック</b> ${keyCap('high')} を押し、矢印の目印で離すと正確に蹴る`;
+    return this.kind === 'PEN' ? `<b>ペナルティ</b> 方向キーで狙い、${keyCap('kick')} 長押しで低く、${keyCap('high')} 長押しで高く蹴る` : `<b>2ポイントキック</b> 方向キーで狙い、${keyCap('high')} を長く押して高く蹴る`;
+  }
   get canGo() { return false; }
   canTouch(p) { return p === this.keeper; }
   spotFor(p) { if (p === this.keeper || p === this.kicker) return null; const i = this.e[p.team].indexOf(p), q = this.bench(p.team, i); return { x: q.x, y: q.y, u: 0.6 }; }

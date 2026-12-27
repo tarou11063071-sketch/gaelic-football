@@ -159,7 +159,8 @@ class MatchManager {
     if (sp.readyT >= (auto ? sp.wait : this.autoTake) && (sp.readyT > sp.wait + 1.2 || !e.ai.shouldWait(sp))) { sp.readyT = 0; e.ai.takeSetPiece(sp); }
   }
   promptFor(sp) {
-    if (this.e.autoPlay) return ''; const solo = sp.type === 'FREE_KICK' && this.canGo ? `、${keyCap('solo')} でソロ＆ゴー` : '';
+    if (this.e.autoPlay) return ''; const solo = sp.type === 'FREE_KICK' && this.canGo ? `、${keyCap('solo')} でソロ＆ゴー` : '', easy = this.e.assist.simple, N = { FREE_KICK: 'フリーキック', PENALTY: 'ペナルティ', SIDELINE: 'サイドラインキック', FORTY_FIVE: '45mキック', MARK: 'マークのキック', KICKOUT: 'キックアウト' }[sp.type];
+    if (easy) return `<b>${N}</b> ` + (sp.type === 'KICKOUT' ? `${keyCap('handpass')} で印の味方へ、${keyCap('high')} で大きく蹴る` : sp.type === 'PENALTY' ? `方向キーで狙い、${keyCap('high')} を短く押すとゴール、長く押すとバーの上` : `${keyCap('handpass')} で印の味方へ、${keyCap('high')} で${this.e.helper.goal(sp.taker).near ? 'シュート' : '大きく蹴る'}`);
     if (sp.type === 'KICKOUT') return `<b>キックアウト</b> 方向キーで狙い、${keyCap('handpass')} で印の味方へ、または ${keyCap('kick')} ${keyCap('high')} 長押し`;
     return `<b>${{ FREE_KICK: 'フリーキック', PENALTY: 'ペナルティ', SIDELINE: 'サイドラインキック', FORTY_FIVE: '45mキック', MARK: 'マークのキック' }[sp.type]}</b> 方向キーで狙い、${keyCap('kick')} ${keyCap('high')} 長押しで蹴る${solo}`;
   }
@@ -197,7 +198,7 @@ class MatchManager {
     if (!this.live) return; const e = this.e, r = this.rules.judgeCatch(p, e.ball, e.dir), t = this.rules.flight, kicked = t && t.team; this.ratePass(t, p); this.rules.touch(p);
     if (r && r.foul) { this.foul({ type: r.foul, player: p, x: p.x, y: p.y }); return; }
     if (this.lastKick && kicked) { this.hooter(); return; }                                // 時間切れ後の最後のキックが止められた
-    if (r && r.mark) { this.offer = { player: p, kind: r.mark, t: CONFIG.rules.markWindow }; p.protect = { x: p.x, y: p.y, t: CONFIG.rules.protect.time }; if (e.humanControls(p)) this.tv.banner('MARK', `${keyCap('mark')} でフリーキック。そのまま走ってもよい`, 'info', CONFIG.rules.markWindow); }
+    if (r && r.mark) { this.offer = { player: p, kind: r.mark, t: CONFIG.rules.markWindow }; p.protect = { x: p.x, y: p.y, t: CONFIG.rules.protect.time }; if (e.humanControls(p)) this.tv.banner('MARK', this.e.assist.simple ? '立ち止まるとフリーキック。そのまま走ってもよい' : `${keyCap('mark')} でフリーキック。そのまま走ってもよい`, 'info', CONFIG.rules.markWindow); }
   }
   /** パスの成否を評価に反映し、アシストの候補を覚える */
   ratePass(f, p) {

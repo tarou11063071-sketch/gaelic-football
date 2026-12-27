@@ -203,12 +203,13 @@ class Player {
   }
   /** type = 'kick' (低弾道) | 'high' (ハイシュート) */
   startCharge(type) { if (!this.hasBall || this.isBusy || this.charge) return false; this.charge = { type, t: 0 }; return true; }
-  releaseCharge() {
+  /** launch を渡すと、その速度で蹴る (操作の補助用)。無ければ、向きとためた強さから決める */
+  releaseCharge(launch) {
     if (!this.charge) return false;
     const { type } = this.charge, ratio = this.chargeRatio; this.charge = null;
     if (!this.hasBall || this.isBusy) return false;
     const A = CONFIG.action[type], c = Math.cos(this.facingAngle), s = Math.sin(this.facingAngle), v = A.v0 + A.v1 * ratio;
-    this.action = { type, t: 0, dur: A.time, ratio, launch: { vx: c * v, vy: s * v, vz: A.vz0 + A.vz1 * ratio, wx: s * A.spin, wy: -c * A.spin, wz: 0 } };   // spin はバックスピン
+    this.action = { type, t: 0, dur: A.time, ratio, launch: launch || { vx: c * v, vy: s * v, vz: A.vz0 + A.vz1 * ratio, wx: s * A.spin, wy: -c * A.spin, wz: 0 } };   // spin はバックスピン
     return true;
   }
   /** 蹴り出しの速度を直接決めて蹴る (CPU とアシスト付きキックアウト用) */
