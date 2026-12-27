@@ -7,15 +7,15 @@ class KickController {
     this.e = engine; this.loft = 38; this.curve = 0; this.preview = true; this.placing = false; this.drag = null; this.shot = null;
     el.addEventListener('pointerdown', ev => this.down(ev, el)); el.addEventListener('pointermove', ev => this.move(ev));
     el.addEventListener('pointerup', ev => this.up(ev)); el.addEventListener('pointercancel', () => this.cancel());
-    el.addEventListener('contextmenu', ev => { ev.preventDefault(); this.place(ev.clientX, ev.clientY); });
-    el.addEventListener('wheel', ev => { ev.preventDefault(); this.setLoft(this.loft - Math.sign(ev.deltaY) * 2); }, { passive: false });
+    el.addEventListener('contextmenu', ev => { ev.preventDefault(); if (this.e.playerMode) return; this.place(ev.clientX, ev.clientY); });
+    el.addEventListener('wheel', ev => { ev.preventDefault(); if (this.e.playerMode) return; this.setLoft(this.loft - Math.sign(ev.deltaY) * 2); }, { passive: false });
   }
   setLoft(v) { this.loft = clamp(Math.round(v), 2, 70); this.e.ui.syncKick(); this.compute(); }
   setCurve(v) { this.curve = clamp(v, -1, 1); this.e.ui.syncKick(); this.compute(); }
   place(x, y) { const g = this.e.camera.toGround(x, y); if (g) this.e.placeBall(clamp(g.x, -69, 69), clamp(g.y, -42, 42)); }
 
   down(ev, el) {
-    if (ev.button !== 0 || !ev.isPrimary) return;
+    if (ev.button !== 0 || !ev.isPrimary || this.e.playerMode) return;
     if (this.placing) { this.place(ev.clientX, ev.clientY); this.e.ui.setPlacing(false); return; }
     if (this.e.phase === 'dead') this.e.resetBall();
     if (!this.e.canKick()) { this.e.ui.toast('ボールが止まってから蹴れます', 'R キーでやり直せます', '#8d9591', 1.4); return; }

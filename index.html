@@ -3,14 +3,14 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>Gaelic Football - Phase 1（グラフィックとボール物理の基盤）</title>
+<title>Gaelic Football - Phase 2（選手操作）</title>
 <link rel="icon" href="data:,">
 <link rel="stylesheet" href="css/style.css">
 </head>
 <body>
-<div id="app">
+<div id="app" data-control="player">
   <canvas id="glCanvas" aria-hidden="true"></canvas>
-  <canvas id="fxCanvas" aria-label="ゲーリックフットボールのピッチ。ドラッグして離すとボールを蹴ります"></canvas>
+  <canvas id="fxCanvas" aria-label="ゲーリックフットボールのピッチ"></canvas>
   <div id="vignette"></div>
 
   <div id="scoreboard" aria-live="polite">
@@ -29,6 +29,10 @@
   <aside id="panel" aria-label="テスト用コントロール">
     <button id="panelToggle" type="button" aria-expanded="true" aria-controls="panelBody">テスト用コントロール</button>
     <div id="panelBody">
+      <div class="row"><div class="lab">操作モード</div>
+        <div class="seg" data-group="control">
+          <button type="button" data-v="player">選手操作</button><button type="button" data-v="mouse">マウステスト（Phase 1）</button>
+        </div></div>
       <div class="row"><div class="lab">時間帯</div>
         <div class="seg" data-group="time">
           <button type="button" data-v="day">昼</button><button type="button" data-v="dusk">夕方</button><button type="button" data-v="night">ナイター</button>
@@ -43,9 +47,9 @@
         <div class="seg" data-group="camera">
           <button type="button" data-v="broadcast">ブロードキャスト</button><button type="button" data-v="overview">全体ビュー</button>
         </div></div>
-      <div class="row"><div class="lab"><span>弾道の高さ（ホイールでも変更）</span><output id="loftOut">38°</output></div>
+      <div class="row mouse-only"><div class="lab"><span>弾道の高さ（ホイールでも変更）</span><output id="loftOut">38°</output></div>
         <input id="loft" type="range" min="2" max="70" step="1" aria-label="弾道の高さ"></div>
-      <div class="row"><div class="lab"><span>カーブ（スピン）</span><output id="curveOut">なし</output></div>
+      <div class="row mouse-only"><div class="lab"><span>カーブ（スピン）</span><output id="curveOut">なし</output></div>
         <input id="curve" type="range" min="-100" max="100" step="5" aria-label="カーブ"></div>
       <div class="row"><div class="lab">ボールの位置</div>
         <div class="spots" id="spots">
@@ -58,9 +62,11 @@
         </div></div>
       <div class="pair">
         <button class="wide-btn" type="button" id="btnSide">狙うゴール：右</button>
-        <button class="wide-btn" type="button" id="btnPlace" aria-pressed="false">タップで置く</button>
-        <button class="wide-btn" type="button" id="btnPreview" aria-pressed="true">弾道予測 表示</button>
+        <button class="wide-btn player-only" type="button" id="btnDummy">相手に持たせる</button>
+        <button class="wide-btn mouse-only" type="button" id="btnPlace" aria-pressed="false">タップで置く</button>
+        <button class="wide-btn mouse-only" type="button" id="btnPreview" aria-pressed="true">弾道予測 表示</button>
         <button class="wide-btn" type="button" id="btnReset">やり直す（R）</button>
+        <button class="wide-btn" type="button" id="btnSound" aria-pressed="true">サウンド ON</button>
       </div>
     </div>
   </aside>
@@ -69,7 +75,14 @@
     <div>初速<b id="roPower">0</b></div><div>角度<b id="roLoft">0</b></div><div>ゴールまで<b id="roDist">0</b></div><div class="zone" id="roZone">成功時<b>1点</b></div>
   </div>
   <div id="banner" role="status"><i></i><div><strong></strong><em></em></div></div>
-  <p id="hint"><span><kbd>ドラッグして離す</kbd>引いた方向の反対へキック</span><span class="pc"><kbd>ホイール</kbd>弾道の高さ</span><span class="pc"><kbd>右クリック</kbd>ボールを置く</span><span class="pc"><kbd>R</kbd>やり直す</span><span class="pc"><kbd>C</kbd>カメラ</span></p>
+  <div id="foul" role="alert"><strong></strong><em></em></div>
+  <div id="guide" class="player-only" aria-label="操作ガイド">
+    <span data-act="up down left right"><kbd>WASD</kbd>移動</span><span data-act="dash"><kbd>Shift</kbd>ダッシュ</span>
+    <span data-act="solo" data-need="ball"><kbd>E</kbd>ソロ</span><span data-act="bounce" data-need="ball"><kbd>Q</kbd>バウンス</span>
+    <span data-act="handpass" data-need="ball"><kbd>J</kbd>ハンドパス</span><span data-act="kick" data-need="ball"><kbd>K</kbd>キック（長押し）</span><span data-act="high" data-need="ball"><kbd>Space</kbd>ハイシュート（長押し）</span>
+    <span data-act="tackle" data-need="free"><kbd>L</kbd>タックル</span><span data-act="switch" data-need="free"><kbd>C</kbd>選手切替</span>
+  </div>
+  <p id="hint" class="mouse-only"><span><kbd>ドラッグして離す</kbd>引いた方向の反対へキック</span><span class="pc"><kbd>ホイール</kbd>弾道の高さ</span><span class="pc"><kbd>右クリック</kbd>ボールを置く</span><span class="pc"><kbd>R</kbd>やり直す</span><span class="pc"><kbd>C</kbd>カメラ</span></p>
 
   <div id="loading"><h1>Gaelic Football</h1><div id="bar"><div></div></div><p id="loadMsg">芝を生成しています</p></div>
 </div>
@@ -86,11 +99,15 @@
 <script src="js/graphics/Brush.js"></script>
 <script src="js/engine/BallPhysics.js"></script>
 <script src="js/graphics/BallRenderer.js"></script>
+<script src="js/entities/Player.js"></script>
+<script src="js/graphics/PlayerRenderer.js"></script>
 <script src="js/entities/Goal.js"></script>
 <script src="js/graphics/HumanFigure.js"></script>
 <script src="js/entities/Umpire.js"></script>
 <script src="js/graphics/ParticleSystem.js"></script>
 <script src="js/engine/ScoreJudge.js"></script>
+<script src="js/audio/SoundManager.js"></script>
+<script src="js/input/InputManager.js"></script>
 <script src="js/input/KickController.js"></script>
 <script src="js/ui/UIPanel.js"></script>
 <script src="js/engine/GameEngine.js"></script>

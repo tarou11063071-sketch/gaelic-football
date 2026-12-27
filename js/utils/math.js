@@ -32,3 +32,9 @@ function spring(o, key, target, omega, dt) {
 }
 function makeCanvas(w, h) { const c = document.createElement('canvas'); c.width = w; c.height = h; return c; }
 const nextFrame = () => new Promise(r => setTimeout(r, 0));
+/** 角度を -π..π に収める */
+const wrapAngle = a => { a = (a + Math.PI) % TAU; return (a < 0 ? a + TAU : a) - Math.PI; };
+/** a から b へ、最大 step ラジアンだけ近い側から回す */
+const turnTo = (a, b, step) => wrapAngle(a + clamp(wrapAngle(b - a), -step, step));
+/** '#rrggbb' → リニアの反射率 [r, g, b] */
+const hexLinear = h => [1, 3, 5].map(i => { const v = parseInt(h.slice(i, i + 2), 16) / 255; return v <= 0.04045 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); });

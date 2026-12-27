@@ -5,7 +5,7 @@
 class BallRenderer {
   constructor() {
     this.c = makeCanvas(192, 192); this.g = this.c.getContext('2d'); this.trail = [];
-    this.lut = new Uint8ClampedArray(2048); this.lutEx = -1;
+    this.visual = CONFIG.ball.visual;                      // 実寸に対する見た目の大きさ
   }
   /** 18 枚の白いパネル (立方体の各面を 3 本の帯に割った構成) と縫い目・黒いプリント */
   static panel(x, y, z, aa) {
@@ -20,13 +20,13 @@ class BallRenderer {
     if (!strip && f === 2 && au > 0.52 && au < 0.70 && Math.abs(v) < 0.62) ink = 0.9;
     return { seam, ink, tone: strip ? 1 : 0.94 };
   }
-  radius(p, cam) { return Math.max(CONFIG.ball.r * CONFIG.ball.visual * p.s, CONFIG.ball.minPx) * (1 + Math.max(0, p.wz) * 0.022); }
+  radius(p, cam) { return Math.max(CONFIG.ball.r * this.visual * p.s, CONFIG.ball.minPx) * (1 + Math.max(0, p.wz) * 0.022); }
 
   draw(ctx, cam, light, b, vis) {
     const p = {}; if (!cam.project(b.x, b.y, b.z - b.r, p)) return; p.wz = b.z;
     const R = this.radius(p, cam), cx = p.x, cy = p.y - R * 0.96, dpr = ctx.getTransform().a || 1, rp = Math.min(R * dpr, 90), size = Math.ceil(rp) * 2 + 4, c = size / 2;
     const img = this.g.createImageData(size, size), d = img.data, m = b.m, L = light.cur, aa = 1.1 / rp, F = cam.F, Rv = cam.R, U = cam.U, S = L.sunDir;
-    if (this.lutEx !== L.exposure) { this.lutEx = L.exposure; for (let i = 0; i < 2048; i++) { const v = i / 2048 * 5 * L.exposure; this.lut[i] = Math.pow(clamp((v * (2.51 * v + 0.03)) / (v * (2.43 * v + 0.59) + 0.14), 0, 1), 1 / 2.2) * 255; } }
+    const lut = light.toneTable();
     const fog = 1 - Math.exp(-p.d * L.fogDen), wet = b.weather.wet;
     const fl = CONFIG.floods.map(q => norm3([q[0] - b.x, q[1] - b.y, q[2] - b.z]));
     for (let j = 0; j < size; j++) for (let i = 0; i < size; i++) {
@@ -43,7 +43,7 @@ class BallRenderer {
       for (let ch = 0; ch < 3; ch++) {
         let v = a * (L.sunCol[ch] * nd + L.amb[ch] * up + (1 - nz) * [0.05, 0.085, 0.02][ch] * (0.4 + lum(L.sunCol) * 0.5 * vis + L.night) + (fd + 0.18) * L.night) + L.sunCol[ch] * hs + (sp * L.night + rim * L.skyHor[ch]) * (0.4 + wet);
         v = v * (1 - fog) + L.fogCol[ch] * fog;
-        d[o + ch] = this.lut[Math.min(2047, (v / 5 * 2048) | 0)];
+        d[o + ch] = lut[Math.min(2047, (v / 5 * 2048) | 0)];
       }
       d[o + 3] = cover * 255;
     }
@@ -58,7 +58,7 @@ class BallRenderer {
 
   /** 高さに応じてずれ・ぼけ・濃さが変わる影 */
   drawShadow(brush, b) {
-    const rv = Math.max(b.r * CONFIG.ball.visual, CONFIG.ball.minPx / (brush.cam.f / 100) * 0.9), z = Math.max(0, b.z - b.r), q = {};
+    const rv = Math.max(b.r * this.visual, CONFIG.ball.minPx / (brush.cam.f / 100) * 0.9), z = Math.max(0, b.z - b.r), q = {};
     for (const l of brush.shadowLights(b.x, b.y)) {
       brush.castTo(l, b.x, b.y, z, q);
       if (Math.abs(q.x) > 95 || Math.abs(q.y) > 70) continue;

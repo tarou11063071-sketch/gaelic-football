@@ -7,7 +7,14 @@ const RESULTS = {
   point:    { points: 1, title: 'POINT（ポイント）', sub: '1点。白の旗', flag: '#ffffff', hold: 5.6, cheer: 0.55 },
   twoPoint: { points: 2, title: 'TWO-POINTER（2ポイント）', sub: '40mアークの外から。2点。オレンジの旗', flag: '#f58a1f', hold: 5.8, cheer: 0.85 },
   wide:     { points: 0, title: 'WIDE（ワイド）', sub: '枠の外。両腕を交差', flag: '#8d9591', hold: 5.4, cheer: 0.15 },
-  sideline: { points: 0, title: 'SIDELINE（サイドライン）', sub: 'ボールがサイドラインを割りました', flag: '#8d9591', hold: 2.6, cheer: 0 }
+  sideline: { points: 0, title: 'SIDELINE（サイドライン）', sub: 'ボールがサイドラインを割りました', flag: '#8d9591', hold: 2.6, cheer: 0 },
+  carryOut: { points: 0, title: 'OUT OF PLAY（ラインの外）', sub: 'ボールを持ったままラインを越えました', flag: '#8d9591', hold: 2.0, cheer: 0 }
+};
+
+/** 反則の表示。判定は Player が行い、GameEngine.onFoul に届く */
+const FOULS = {
+  overcarry: { title: 'OVERCARRYING!（4歩超過）', sub: '4歩以内に E でソロ、または Q でバウンス' },
+  doubleBounce: { title: 'DOUBLE BOUNCE!（連続バウンス反則）', sub: 'バウンスの次は E のソロが必要' }
 };
 
 class ScoreJudge {

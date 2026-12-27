@@ -1,6 +1,6 @@
 'use strict';
 /* ---------------------------------------------------------------------
-   Camera  (ブロードキャスト / 全体ビュー)
+   Camera  (ブロードキャスト / 選手追従 / 全体ビュー)
    --------------------------------------------------------------------- */
 class Camera {
   constructor() {
@@ -66,11 +66,30 @@ class Camera {
   }
 
   /**
-   * focus: { ball:[x,y,z], vel:[..], phase:'idle'|'aim'|'flight'|'signal', side:±1, target:[x,y]|null }
+   * 選手操作モードの追従。操作選手とボールの中間点に、速度の先読みを足した点を画面の中心に置く。
+   * カメラも横へ付いていくが、少し遅らせてゴールの口が斜め前から見えるようにする。
+   */
+  follow(focus, asp) {
+    const b = focus.ball, v = focus.vel, p = focus.player, G = CONFIG.pitch.hx * focus.side, shot = focus.phase === 'flight', end = focus.phase === 'signal';
+    const mx = shot ? b[0] : (p.x + b[0]) / 2, my = shot ? b[1] : (p.y + b[1]) / 2, k = shot ? 0.35 : 0.55, lx = clamp((shot ? v[0] : p.vx) * k, -9, 9), ly = clamp((shot ? v[1] : p.vy) * k, -6, 6);
+    const cx = clamp(mx + lx, -74, 74), cy = clamp(my + ly, -44, 44), goal = [[G, 4.4, 0], [G, -4.4, 0], [G, 0, 6.2]];
+    const eye = [clamp((end ? G : cx) * 0.60, -40, 40), -63 + clamp(cy, -30, 30) * 0.10, 18.5];
+    if (end) return { eye, speed: 2.8, ...this.frame([[G, 6.8, 0], [G, -6.8, 0], [G, 0, 6.4], [G, 0, -2.6]], eye, 17 * asp, 0.09) };
+    const pts = [[cx, cy, 0.9]], add = (x, y, z) => pts.push([x, y, z], [2 * cx - x, 2 * cy - y, 0]);          // 中心に対して対称に広げ、中心をずらさない
+    add(b[0], b[1], 0); pts.push([b[0], b[1], Math.max(0, b[2])]); if (!shot) add(p.x, p.y, 0);
+    const dg = Math.hypot(G - b[0], b[1]), toward = shot ? (v[0] * (G - b[0]) - v[1] * b[1]) / (Math.hypot(v[0], v[1]) * dg + 1e-3) : 0;
+    if (dg < (focus.aiming ? 58 : 34) || (shot && dg < 52 && toward > 0.75)) pts.push(...goal);
+    return { eye, speed: shot ? 3.6 : focus.aiming ? 2.6 : 3.4, ...this.frame(pts, eye, (shot ? 36 : 27) * asp, 0.14) };
+  }
+
+  /**
+   * focus: { ball:[x,y,z], vel:[..], phase:'idle'|'aim'|'flight'|'signal', side:±1, target:[x,y]|null,
+   *          player: 操作中の Player | undefined, aiming: ゴールへ向けてチャージ中か }
    */
   update(dt, focus, instant) {
     let t, eye, speed;
     if (this.mode === 'overview') { t = this.overview(); eye = t.eye; speed = 2.6; }
+    else if (focus.player) { t = this.follow(focus, clamp(this.viewW / this.H / 1.6, 0.36, 1.1)); eye = t.eye; speed = t.speed; }
     else {
       const b = focus.ball, v = focus.vel, gx = focus.side * CONFIG.pitch.hx, asp = clamp(this.viewW / this.H / 1.6, 0.36, 1.1), dg = Math.hypot(gx - b[0], b[1]);
       eye = [clamp(b[0] * 0.10, -7, 7), -64, 19];

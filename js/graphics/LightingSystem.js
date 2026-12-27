@@ -59,6 +59,14 @@ class LightingSystem {
     return s * this.cur.night;
   }
 
+  /** リニア値 0..5 → 画面の明るさ 0..255 の変換表。ピクセル単位で描くもの (ボール・顔) が使う */
+  toneTable() {
+    const ex = this.cur.exposure; if (this.tableEx === ex) return this.table;
+    this.table = this.table || new Uint8ClampedArray(2048); this.tableEx = ex;
+    for (let i = 0; i < 2048; i++) { const v = i / 2048 * 5 * ex; this.table[i] = Math.pow(clamp((v * (2.51 * v + 0.03)) / (v * (2.43 * v + 0.59) + 0.14), 0, 1), 1 / 2.2) * 255; }
+    return this.table;
+  }
+
   /** 面の色を CSS 文字列で返す。a = リニアの反射率, n = 法線 */
   css(a, nx, ny, nz, sunVis, dist, alpha) {
     const c = this.cur, S = c.sunDir;

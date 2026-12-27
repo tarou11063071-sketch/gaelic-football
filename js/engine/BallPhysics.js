@@ -9,9 +9,13 @@ class BallPhysics {
     this.m = [1, 0, 0, 0, 1, 0, 0, 0, 1];                 // ボールの向き (回転行列)
     this.wind = [0, 0]; this.onGround = true; this.onBounce = null; this.onHit = null;
     this.capsules = [];                                   // ポストとクロスバー
+    this.carriedBy = null;                                // 保持している選手。この間は重力も移動も止め、位置は選手が決める
   }
   get speed() { return Math.hypot(this.vx, this.vy, this.vz); }
   place(x, y) { this.x = x; this.y = y; this.z = this.r; this.vx = this.vy = this.vz = this.wx = this.wy = this.wz = 0; this.onGround = true; }
+
+  /** 手や足から離れて自由に飛び始める。v = { vx, vy, vz, wx, wy, wz } */
+  release(v) { this.carriedBy = null; Object.assign(this, v); this.z = Math.max(this.z, this.r + 0.02); this.onGround = false; }
 
   /** 蹴り出しの速度と回転。dir = 水平方向の単位ベクトル, curve = -1..1 */
   static launch(dir, speed, loftDeg, curve) {
@@ -53,6 +57,7 @@ class BallPhysics {
   }
 
   step(dt) {
+    if (this.carriedBy) return;
     const P = CONFIG.physics, wet = this.weather.wet, r = this.r;
     const e = lerp(P.dry.e, P.wet.e, wet), mu = lerp(P.dry.mu, P.wet.mu, wet), roll = lerp(P.dry.roll, P.wet.roll, wet);
     this.weather.windAt(this.z, true, this.wind);
