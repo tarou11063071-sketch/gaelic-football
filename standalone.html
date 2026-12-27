@@ -1,0 +1,1347 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Gaelic Football 3D</title>
+  <link rel="icon" href="data:,">
+  <style>
+html,
+body {
+  height: 100%;
+  margin: 0;
+  overflow: hidden;
+  background: #1b1a22;
+  color: #f4efe6;
+  font-family: system-ui, -apple-system, "Hiragino Sans", "Noto Sans JP", sans-serif;
+}
+
+#game-canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.help {
+  position: fixed;
+  left: 16px;
+  bottom: 16px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 18px;
+  margin: 0;
+  padding: 8px 12px;
+  border-radius: 6px;
+  background: rgb(16 18 20 / 55%);
+  font-size: 13px;
+  pointer-events: none;
+}
+
+kbd {
+  display: inline-block;
+  min-width: 1.1em;
+  margin-right: 3px;
+  padding: 1px 5px;
+  border: 1px solid rgb(255 255 255 / 40%);
+  border-radius: 3px;
+  font: inherit;
+  font-size: 12px;
+  text-align: center;
+}
+
+.loading {
+  position: fixed;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background: #1b1a22;
+  text-align: center;
+  transition: opacity 0.6s;
+}
+
+.loading.is-done {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.loading__title {
+  margin: 0 0 8px;
+  font-size: 28px;
+  letter-spacing: 0.04em;
+}
+
+.loading__detail {
+  margin: 0;
+  color: #b9b2a6;
+  font-size: 14px;
+}
+
+.loading__hint {
+  max-width: 34em;
+  margin: 28px 0 0;
+  font-size: 14px;
+  line-height: 1.7;
+  visibility: hidden;
+  animation: reveal-hint 0s 6s forwards;
+}
+
+/* main.js が起動したらヒントは不要 */
+.loading.is-running .loading__hint {
+  display: none;
+}
+
+@keyframes reveal-hint {
+  to {
+    visibility: visible;
+  }
+}
+</style>
+  <script type="importmap">
+  {
+    "imports": {
+      "three": "https://cdn.jsdelivr.net/npm/three@0.180.0/build/three.module.min.js",
+      "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.180.0/examples/jsm/"
+    }
+  }
+  </script>
+</head>
+<body>
+  <canvas id="game-canvas" aria-label="ゲーリックフットボールの3Dピッチ"></canvas>
+
+  <p id="help" class="help">
+    <span><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> / 矢印キー 移動</span>
+    <span><kbd>Space</kbd> ボールの近くでキック</span>
+    <span><kbd>R</kbd> ボールを足元に戻す</span>
+  </p>
+
+  <div id="loading" class="loading" role="status">
+    <p id="loading-title" class="loading__title">Loading...</p>
+    <p id="loading-detail" class="loading__detail">ライブラリを読み込んでいます</p>
+    <!-- JS が動かないとき (file:// で開いた、CDN に届かない) だけ、CSS の遅延表示で現れる -->
+    <p class="loading__hint">
+      表示が進まない場合は、index.html を直接開かずローカルサーバー経由で開いてください
+      (<code>python3 -m http.server 8000</code>)。手順は README.md にあります。
+    </p>
+  </div>
+
+  <script type="module">
+// src/main.js
+import * as THREE8 from "three";
+
+// src/config.js
+var PITCH = {
+  length: 100,
+  width: 64,
+  lineWidth: 0.12,
+  centreCircleRadius: 9,
+  thirteenMetreLine: 13,
+  // ゴール前の長方形 (width はゴールラインに沿った幅、depth は奥行き)
+  smallRectangle: { width: 14, depth: 4.5 },
+  largeRectangle: { width: 19, depth: 13 },
+  // 選手が出られるピッチ外の余白
+  runoff: 8
+};
+var GOAL = {
+  width: 11,
+  crossbarHeight: 2.6,
+  uprightHeight: 9,
+  postRadius: 0.075,
+  netDepthTop: 0.9,
+  netDepthBottom: 2.2,
+  netCellSize: 0.14
+};
+var SCORING = {
+  goal: 3,
+  // クロスバーの下
+  point: 1,
+  // クロスバーの上
+  twoPointer: 2
+  // 40m アークの外から直接クロスバーの上
+};
+var PHYSICS = {
+  fixedStep: 1 / 120,
+  maxFrameTime: 0.1,
+  // タブ復帰時などに一気に進めすぎないための上限
+  gravity: 9.81
+};
+var BALL = {
+  radius: 0.11,
+  // 外周 約69cm
+  airDrag: 9e-3,
+  // 減速度 = airDrag * 速さ^2
+  restitution: 0.58,
+  // 芝での反発係数
+  bounceFriction: 0.82,
+  // 着地1回ごとに残る水平速度の割合
+  restSpeed: 0.7,
+  // これ未満の跳ね返りは転がりに移行
+  rollDeceleration: 2.4,
+  kick: { speed: 21, elevationDeg: 42, inheritVelocity: 0.35, backspin: 14 }
+};
+var PLAYER = {
+  maxSpeed: 7.5,
+  acceleration: 26,
+  turnRate: 12,
+  kickReach: 1.8,
+  // ボールまでの水平距離
+  kickMaxBallHeight: 1.4
+};
+var TEAMS = {
+  blue: {
+    name: "Blue",
+    colors: { jersey: 1331384, trim: 15921906, shorts: 15790316, skin: 13209451, hair: 2759442 },
+    // url を glb のパスにするとモデルを使う。null なら代替の人型。
+    model: { url: null, scale: 1, yawOffsetDeg: 0 }
+  },
+  red: {
+    name: "Red",
+    colors: { jersey: 12065311, trim: 15921906, shorts: 15790316, skin: 14263682, hair: 5911060 },
+    model: { url: null, scale: 1, yawOffsetDeg: 0 }
+  }
+};
+var KICKOFF = {
+  ball: { x: 0, z: 0 },
+  blue: { x: -0.7, z: 1, headingDeg: 90 },
+  red: { x: 7, z: -3.5, headingDeg: -90 }
+};
+var GRASS = {
+  colorUrl: "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/leafy_grass/leafy_grass_diff_1k.jpg",
+  normalUrl: "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/leafy_grass/leafy_grass_nor_gl_1k.jpg",
+  timeoutMs: 8e3,
+  tileSize: 2.6,
+  color: 5209899,
+  stripeWidth: 6.25
+};
+var SUN = {
+  azimuthDeg: -40,
+  elevationDeg: 10,
+  color: 16758903,
+  intensity: 7
+};
+var LIGHTING = {
+  exposure: 0.8,
+  skyColor: 11712719,
+  groundColor: 5726266,
+  hemisphereIntensity: 1.5,
+  environmentIntensity: 0.6,
+  shadowMapSize: { width: 4096, height: 2048 }
+};
+var CAMERA = {
+  fov: 50,
+  offset: { x: -11.5, y: 5.6, z: 4.4 },
+  // 追従対象から見たカメラ位置
+  lookOffset: { x: 9, y: 1.4, z: -3 },
+  // 追従対象から見た注視点
+  followRate: 5
+};
+var KEY_BINDINGS = {
+  up: ["KeyW", "ArrowUp"],
+  down: ["KeyS", "ArrowDown"],
+  left: ["KeyA", "ArrowLeft"],
+  right: ["KeyD", "ArrowRight"],
+  kick: ["Space"],
+  resetBall: ["KeyR"]
+};
+
+// src/game/input.js
+var Input = class {
+  #held = /* @__PURE__ */ new Set();
+  #pressed = /* @__PURE__ */ new Set();
+  #actionByCode = /* @__PURE__ */ new Map();
+  constructor(target = window, bindings = KEY_BINDINGS) {
+    for (const [action, codes] of Object.entries(bindings)) {
+      for (const code of codes) this.#actionByCode.set(code, action);
+    }
+    target.addEventListener("keydown", (event) => {
+      const action = this.#actionByCode.get(event.code);
+      if (!action || event.ctrlKey || event.metaKey || event.altKey) return;
+      event.preventDefault();
+      if (!event.repeat) this.#pressed.add(action);
+      this.#held.add(event.code);
+    });
+    target.addEventListener("keyup", (event) => this.#held.delete(event.code));
+    target.addEventListener("blur", () => this.clear());
+  }
+  isHeld(action) {
+    for (const code of this.#held) {
+      if (this.#actionByCode.get(code) === action) return true;
+    }
+    return false;
+  }
+  // 押された瞬間を1回だけ受け取る
+  consumePress(action) {
+    return this.#pressed.delete(action);
+  }
+  // 画面基準の移動量。right: 右が正、forward: 奥が正。長さは最大1。
+  getMove() {
+    const right = Number(this.isHeld("right")) - Number(this.isHeld("left"));
+    const forward = Number(this.isHeld("up")) - Number(this.isHeld("down"));
+    const length = Math.hypot(right, forward) || 1;
+    return { right: right / length, forward: forward / length };
+  }
+  clear() {
+    this.#held.clear();
+    this.#pressed.clear();
+  }
+};
+
+// src/game/score.js
+var ScoreBoard = class {
+  constructor(teamIds) {
+    this.scores = new Map(teamIds.map((id) => [id, { goals: 0, points: 0 }]));
+  }
+  addGoal(teamId) {
+    this.#get(teamId).goals += 1;
+  }
+  // value: SCORING.point (通常) または SCORING.twoPointer
+  addPoint(teamId, value = SCORING.point) {
+    this.#get(teamId).points += value;
+  }
+  total(teamId) {
+    const { goals, points } = this.#get(teamId);
+    return goals * SCORING.goal + points;
+  }
+  // ゲーリックフットボールの "G-PP" 形式 (例: 2ゴール 7ポイント → "2-07")
+  format(teamId) {
+    const { goals, points } = this.#get(teamId);
+    return `${goals}-${String(points).padStart(2, "0")}`;
+  }
+  reset() {
+    for (const score of this.scores.values()) {
+      score.goals = 0;
+      score.points = 0;
+    }
+  }
+  #get(teamId) {
+    const score = this.scores.get(teamId);
+    if (!score) throw new Error(`Unknown team: ${teamId}`);
+    return score;
+  }
+};
+
+// src/scene/ball.js
+import * as THREE2 from "three";
+
+// src/scene/textures.js
+import * as THREE from "three";
+var textureLoader = new THREE.TextureLoader();
+function loadTexture(url, timeoutMs) {
+  let timer;
+  const timeout = new Promise((_, reject) => {
+    timer = setTimeout(() => reject(new Error(`Timeout: ${url}`)), timeoutMs);
+  });
+  return Promise.race([textureLoader.loadAsync(url), timeout]).finally(() => clearTimeout(timer));
+}
+function createRandom(seed) {
+  let state = seed;
+  return () => {
+    state = state + 1831565813 | 0;
+    let t = Math.imul(state ^ state >>> 15, 1 | state);
+    t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t;
+    return ((t ^ t >>> 14) >>> 0) / 4294967296;
+  };
+}
+function createCanvas(width, height = width) {
+  const canvas = document.createElement("canvas");
+  canvas.width = width;
+  canvas.height = height;
+  return [canvas, canvas.getContext("2d", { willReadFrequently: true })];
+}
+function toRepeating(texture, colorSpace = THREE.NoColorSpace) {
+  texture.wrapS = THREE.RepeatWrapping;
+  texture.wrapT = THREE.RepeatWrapping;
+  texture.colorSpace = colorSpace;
+  return texture;
+}
+function createGrassTextures(size = 1024) {
+  const random = createRandom(7);
+  const [canvas, context] = createCanvas(size);
+  context.fillStyle = "hsl(92 42% 17%)";
+  context.fillRect(0, 0, size, size);
+  context.lineCap = "round";
+  const bladeCount = 3e4;
+  for (let i = 0; i < bladeCount; i += 1) {
+    const depth = i / bladeCount;
+    const x = random() * size;
+    const y = random() * size;
+    const angle = random() * Math.PI * 2;
+    const length = 10 + random() * 22;
+    const dx = Math.cos(angle) * length;
+    const dy = Math.sin(angle) * length;
+    const bend = (random() - 0.5) * 12;
+    const dry = random() < 0.07;
+    const hue = dry ? 48 + random() * 12 : 80 + random() * 26;
+    context.strokeStyle = `hsl(${hue} ${dry ? 34 : 38 + random() * 18}% ${16 + depth * 20 + random() * 10}%)`;
+    context.lineWidth = 1.4 + random() * 1.8;
+    for (const ox of [-size, 0, size]) {
+      for (const oy of [-size, 0, size]) {
+        if (x + ox < -40 || x + ox > size + 40 || y + oy < -40 || y + oy > size + 40) continue;
+        context.beginPath();
+        context.moveTo(x + ox, y + oy);
+        context.quadraticCurveTo(x + ox + dx / 2 - bend, y + oy + dy / 2 + bend, x + ox + dx, y + oy + dy);
+        context.stroke();
+      }
+    }
+  }
+  return {
+    color: toRepeating(new THREE.CanvasTexture(canvas), THREE.SRGBColorSpace),
+    normal: toRepeating(new THREE.CanvasTexture(createNormalCanvas(context, size, 2.2)))
+  };
+}
+function createNormalCanvas(sourceContext, size, strength) {
+  const source = sourceContext.getImageData(0, 0, size, size).data;
+  const heightAt = (x, y) => {
+    const index = ((y + size) % size * size + (x + size) % size) * 4;
+    return (source[index] + source[index + 1] + source[index + 2]) / 765;
+  };
+  const [canvas, context] = createCanvas(size);
+  const image = context.createImageData(size, size);
+  for (let y = 0; y < size; y += 1) {
+    for (let x = 0; x < size; x += 1) {
+      const nx = (heightAt(x - 1, y) - heightAt(x + 1, y)) * strength;
+      const ny = (heightAt(x, y + 1) - heightAt(x, y - 1)) * strength;
+      const scale = 127.5 / Math.hypot(nx, ny, 1);
+      const index = (y * size + x) * 4;
+      image.data[index] = 127.5 + nx * scale;
+      image.data[index + 1] = 127.5 + ny * scale;
+      image.data[index + 2] = 127.5 + scale;
+      image.data[index + 3] = 255;
+    }
+  }
+  context.putImageData(image, 0, 0);
+  return canvas;
+}
+function createPaintTexture(size = 256) {
+  const random = createRandom(21);
+  const [canvas, context] = createCanvas(size);
+  context.fillStyle = "rgb(235 235 235)";
+  context.fillRect(0, 0, size, size);
+  for (let i = 0; i < 2600; i += 1) {
+    const value = 90 + random() * 165;
+    context.strokeStyle = `rgb(${value} ${value} ${value} / 55%)`;
+    const x = random() * size;
+    const y = random() * size;
+    context.beginPath();
+    context.moveTo(x, y);
+    context.lineTo(x + (random() - 0.5) * 14, y + (random() - 0.5) * 14);
+    context.stroke();
+  }
+  return toRepeating(new THREE.CanvasTexture(canvas));
+}
+var NET_CELLS_PER_TILE = 4;
+function createNetTexture(size = 256) {
+  const [canvas, context] = createCanvas(size);
+  context.strokeStyle = "#ffffff";
+  context.lineWidth = size / 56;
+  const step = size / NET_CELLS_PER_TILE;
+  for (let i = 0; i < NET_CELLS_PER_TILE; i += 1) {
+    const at = (i + 0.5) * step;
+    context.beginPath();
+    context.moveTo(at, 0);
+    context.lineTo(at, size);
+    context.moveTo(0, at);
+    context.lineTo(size, at);
+    context.stroke();
+  }
+  return toRepeating(new THREE.CanvasTexture(canvas), THREE.SRGBColorSpace);
+}
+function createBallTexture(width = 1024) {
+  const height = width / 2;
+  const [canvas, context] = createCanvas(width, height);
+  const image = context.createImageData(width, height);
+  for (let y = 0; y < height; y += 1) {
+    const theta = (y + 0.5) / height * Math.PI;
+    for (let x = 0; x < width; x += 1) {
+      const phi = (x + 0.5) / width * Math.PI * 2;
+      const direction = [Math.sin(theta) * Math.cos(phi), Math.cos(theta), Math.sin(theta) * Math.sin(phi)];
+      const seam = seamDistance(direction);
+      const shade = 70 + 175 * THREE.MathUtils.smoothstep(seam, 6e-3, 0.03);
+      const index = (y * width + x) * 4;
+      image.data[index] = shade;
+      image.data[index + 1] = shade;
+      image.data[index + 2] = shade * 0.98;
+      image.data[index + 3] = 255;
+    }
+  }
+  context.putImageData(image, 0, 0);
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.anisotropy = 4;
+  return texture;
+}
+function seamDistance(direction) {
+  const size = direction.map(Math.abs);
+  const face = size.indexOf(Math.max(...size));
+  const across = Math.atan(direction[(face + 1) % 3] / size[face]) * 4 / Math.PI;
+  const along = Math.atan(direction[(face + 2) % 3] / size[face]) * 4 / Math.PI;
+  return Math.min(1 - Math.abs(across), 1 - Math.abs(along), Math.abs(Math.abs(across) - 1 / 3));
+}
+
+// src/scene/ball.js
+var UP = new THREE2.Vector3(0, 1, 0);
+var axis = new THREE2.Vector3();
+var deltaRotation = new THREE2.Quaternion();
+var Ball = class {
+  constructor() {
+    this.position = new THREE2.Vector3(0, BALL.radius, 0);
+    this.velocity = new THREE2.Vector3();
+    this.angularVelocity = new THREE2.Vector3();
+    this.grounded = true;
+    this.previousPosition = this.position.clone();
+    this.mesh = new THREE2.Mesh(
+      new THREE2.SphereGeometry(BALL.radius, 32, 24),
+      new THREE2.MeshStandardMaterial({ map: createBallTexture(), roughness: 0.45 })
+    );
+    this.mesh.castShadow = true;
+    this.mesh.receiveShadow = true;
+  }
+  placeAt(x, z) {
+    this.position.set(x, BALL.radius, z);
+    this.previousPosition.copy(this.position);
+    this.velocity.set(0, 0, 0);
+    this.angularVelocity.set(0, 0, 0);
+    this.grounded = true;
+  }
+  // direction: 水平の単位ベクトル。kickerVelocity: 助走の速度。
+  kick(direction, kickerVelocity, { speed, elevationDeg, inheritVelocity, backspin } = BALL.kick) {
+    const elevation = THREE2.MathUtils.degToRad(elevationDeg);
+    this.velocity.copy(direction).multiplyScalar(speed * Math.cos(elevation)).addScaledVector(kickerVelocity, inheritVelocity);
+    this.velocity.y = speed * Math.sin(elevation);
+    this.angularVelocity.crossVectors(UP, direction).multiplyScalar(-backspin);
+    this.grounded = false;
+  }
+  update(dt) {
+    this.previousPosition.copy(this.position);
+    if (this.grounded) this.#roll(dt);
+    else this.#fly(dt);
+    this.#spin(dt);
+  }
+  #fly(dt) {
+    const { velocity, position } = this;
+    velocity.multiplyScalar(Math.max(0, 1 - BALL.airDrag * velocity.length() * dt));
+    velocity.y -= PHYSICS.gravity * dt;
+    position.addScaledVector(velocity, dt);
+    if (position.y > BALL.radius || velocity.y > 0) return;
+    position.y = BALL.radius;
+    velocity.x *= BALL.bounceFriction;
+    velocity.z *= BALL.bounceFriction;
+    velocity.y *= -BALL.restitution;
+    if (velocity.y < BALL.restSpeed) {
+      velocity.y = 0;
+      this.grounded = true;
+    }
+    this.#matchRollingSpin();
+  }
+  #roll(dt) {
+    const speed = this.velocity.length();
+    if (speed === 0) return;
+    const nextSpeed = Math.max(0, speed - BALL.rollDeceleration * dt);
+    this.velocity.multiplyScalar(nextSpeed / speed);
+    this.position.addScaledVector(this.velocity, dt);
+    this.#matchRollingSpin();
+  }
+  #matchRollingSpin() {
+    this.angularVelocity.crossVectors(UP, this.velocity).divideScalar(BALL.radius);
+  }
+  #spin(dt) {
+    const rate = this.angularVelocity.length();
+    if (rate === 0) return;
+    axis.copy(this.angularVelocity).divideScalar(rate);
+    this.mesh.quaternion.premultiply(deltaRotation.setFromAxisAngle(axis, rate * dt)).normalize();
+  }
+  // alpha: 直前の物理ステップから次のステップまでの進み具合 (0..1)
+  render(alpha) {
+    this.mesh.position.lerpVectors(this.previousPosition, this.position, alpha);
+  }
+};
+
+// src/scene/camera.js
+import * as THREE3 from "three";
+var offset = new THREE3.Vector3().copy(CAMERA.offset);
+var lookOffset = new THREE3.Vector3().copy(CAMERA.lookOffset);
+var FollowCamera = class {
+  constructor(aspect) {
+    this.camera = new THREE3.PerspectiveCamera(CAMERA.fov, aspect, 0.1, 2e3);
+    this.focus = new THREE3.Vector3();
+    this.forward = lookOffset.clone().sub(offset).setY(0).normalize();
+    this.right = new THREE3.Vector3().crossVectors(this.forward, this.camera.up);
+    this.snapTo(this.focus);
+  }
+  snapTo(target) {
+    this.focus.copy(target);
+    this.camera.position.copy(this.focus).add(offset);
+    this.camera.lookAt(this.focus.clone().add(lookOffset));
+  }
+  update(target, dt) {
+    this.focus.lerp(target, 1 - Math.exp(-CAMERA.followRate * dt));
+    this.camera.position.copy(this.focus).add(offset);
+  }
+  resize(aspect) {
+    this.camera.aspect = aspect;
+    this.camera.updateProjectionMatrix();
+  }
+};
+
+// src/scene/environment.js
+import * as THREE4 from "three";
+var HAZE_COLOR = 14262396;
+function createEnvironment(scene, renderer) {
+  const sunDirection = getSunDirection();
+  const sky = createSky(sunDirection);
+  scene.environment = bakeEnvironmentMap(sky, renderer);
+  scene.environmentIntensity = LIGHTING.environmentIntensity;
+  scene.fog = new THREE4.Fog(HAZE_COLOR, 90, 520);
+  scene.add(
+    sky,
+    createSkyline({ radius: 400, height: 24, detail: 14, color: 7236216, seed: 3 }),
+    createSkyline({ radius: 210, height: 7, detail: 90, color: 3816752, seed: 11 }),
+    createSunLight(sunDirection),
+    new THREE4.HemisphereLight(LIGHTING.skyColor, LIGHTING.groundColor, LIGHTING.hemisphereIntensity)
+  );
+}
+function getSunDirection() {
+  const azimuth = THREE4.MathUtils.degToRad(SUN.azimuthDeg);
+  const elevation = THREE4.MathUtils.degToRad(SUN.elevationDeg);
+  return new THREE4.Vector3(
+    Math.cos(elevation) * Math.cos(azimuth),
+    Math.sin(elevation),
+    Math.cos(elevation) * Math.sin(azimuth)
+  );
+}
+function createSunLight(direction) {
+  const light = new THREE4.DirectionalLight(SUN.color, SUN.intensity);
+  light.position.copy(direction).multiplyScalar(150);
+  light.castShadow = true;
+  light.shadow.mapSize.set(LIGHTING.shadowMapSize.width, LIGHTING.shadowMapSize.height);
+  light.shadow.bias = -4e-4;
+  light.shadow.normalBias = 0.03;
+  const reach = Math.hypot(PITCH.length, PITCH.width) / 2 + PITCH.runoff;
+  const { camera } = light.shadow;
+  camera.left = -reach;
+  camera.right = reach;
+  camera.top = reach * Math.abs(direction.y) + 10;
+  camera.bottom = -reach * Math.abs(direction.y) - 2;
+  camera.near = 1;
+  camera.far = 150 + reach * 1.2;
+  return light;
+}
+function createSky(sunDirection) {
+  const sky = new THREE4.Mesh(
+    new THREE4.SphereGeometry(900, 48, 32),
+    new THREE4.ShaderMaterial({
+      side: THREE4.BackSide,
+      depthWrite: false,
+      fog: false,
+      uniforms: {
+        uSunDirection: { value: sunDirection },
+        uDiscIntensity: { value: 1 },
+        uHaze: { value: new THREE4.Color(HAZE_COLOR) }
+      },
+      vertexShader: (
+        /* glsl */
+        `
+        varying vec3 vDirection;
+        void main() {
+          vDirection = position;
+          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        }
+      `
+      ),
+      fragmentShader: SKY_FRAGMENT
+    })
+  );
+  sky.name = "sky";
+  return sky;
+}
+var SKY_FRAGMENT = (
+  /* glsl */
+  `
+  varying vec3 vDirection;
+  uniform vec3 uSunDirection;
+  uniform vec3 uHaze;
+  uniform float uDiscIntensity;
+
+  float hash21(vec2 p) {
+    p = fract(p * vec2(123.34, 456.21));
+    p += dot(p, p + 45.32);
+    return fract(p.x * p.y);
+  }
+  float valueNoise(vec2 p) {
+    vec2 i = floor(p);
+    vec2 f = fract(p);
+    f = f * f * (3.0 - 2.0 * f);
+    return mix(mix(hash21(i), hash21(i + vec2(1.0, 0.0)), f.x),
+               mix(hash21(i + vec2(0.0, 1.0)), hash21(i + vec2(1.0, 1.0)), f.x), f.y);
+  }
+  float fbm(vec2 p) {
+    float sum = 0.0;
+    float weight = 0.5;
+    for (int i = 0; i < 5; i++) {
+      sum += valueNoise(p) * weight;
+      p = mat2(1.6, 1.2, -1.2, 1.6) * p;
+      weight *= 0.5;
+    }
+    return sum;
+  }
+
+  void main() {
+    vec3 direction = normalize(vDirection);
+    float height = max(direction.y, 0.0);
+    float towardSun = max(dot(direction, uSunDirection), 0.0);
+
+    vec3 color = mix(uHaze, vec3(0.42, 0.45, 0.58), smoothstep(0.0, 0.22, height));
+    color = mix(color, vec3(0.13, 0.22, 0.44), smoothstep(0.15, 0.8, height));
+    color += vec3(1.0, 0.46, 0.16) * pow(towardSun, 7.0) * 0.55 * (1.0 - smoothstep(0.0, 0.5, height));
+    color += vec3(1.0, 0.62, 0.3) * pow(towardSun, 90.0) * 0.9;
+
+    // 薄く横に流れる雲。太陽に近いほど縁が明るい。
+    vec2 plane = direction.xz / (height + 0.12);
+    float cover = fbm(plane * vec2(0.9, 1.7) + 4.0);
+    float cloud = smoothstep(0.48, 0.78, cover) * smoothstep(0.015, 0.14, height);
+    vec3 cloudColor = mix(vec3(0.44, 0.38, 0.45), vec3(1.35, 0.78, 0.46), pow(towardSun, 5.0));
+    color = mix(color, cloudColor, cloud * 0.75);
+
+    float disc = smoothstep(0.99978, 0.9999, towardSun);
+    color += vec3(14.0, 8.5, 3.6) * disc * (1.0 - cloud * 0.6) * uDiscIntensity;
+
+    gl_FragColor = vec4(color, 1.0);
+    #include <tonemapping_fragment>
+    #include <colorspace_fragment>
+  }
+`
+);
+function bakeEnvironmentMap(sky, renderer) {
+  const generator = new THREE4.PMREMGenerator(renderer);
+  const { uDiscIntensity } = sky.material.uniforms;
+  uDiscIntensity.value = 0;
+  const bakeScene = new THREE4.Scene();
+  bakeScene.add(sky);
+  const { texture } = generator.fromScene(bakeScene, 0, 1, 1e3);
+  uDiscIntensity.value = 1;
+  generator.dispose();
+  return texture;
+}
+function createSkyline({ radius, height, detail, color, seed }) {
+  const segments = 1440;
+  const positions = [];
+  const indices = [];
+  for (let i = 0; i <= segments; i += 1) {
+    const turn = i / segments;
+    const angle = turn * Math.PI * 2;
+    let shape = 0;
+    for (let octave = 0; octave < 4; octave += 1) {
+      shape += loopNoise(turn, detail * 2 ** octave, seed + octave) / 2 ** octave;
+    }
+    const top = height * (0.35 + shape * 0.5);
+    const x = Math.cos(angle) * radius;
+    const z = Math.sin(angle) * radius;
+    positions.push(x, -1, z, x, top, z);
+    if (i < segments) {
+      const base = i * 2;
+      indices.push(base, base + 1, base + 2, base + 1, base + 3, base + 2);
+    }
+  }
+  const geometry = new THREE4.BufferGeometry();
+  geometry.setAttribute("position", new THREE4.Float32BufferAttribute(positions, 3));
+  geometry.setIndex(indices);
+  return new THREE4.Mesh(geometry, new THREE4.MeshBasicMaterial({ color, side: THREE4.DoubleSide }));
+}
+function loopNoise(turn, cells, seed) {
+  const random = (cell2) => {
+    const value = Math.sin(cell2 % cells * 127.1 + seed * 311.7) * 43758.5453;
+    return value - Math.floor(value);
+  };
+  const cell = Math.floor(turn * cells);
+  const t = THREE4.MathUtils.smoothstep(turn * cells - cell, 0, 1);
+  return THREE4.MathUtils.lerp(random(cell), random(cell + 1), t);
+}
+
+// src/scene/pitch.js
+import * as THREE5 from "three";
+import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
+var GROUND_SIZE = 900;
+async function createPitch({ maxAnisotropy }) {
+  const pitch = new THREE5.Group();
+  pitch.name = "pitch";
+  pitch.add(createGround(await loadGrass(maxAnisotropy)), createLines(maxAnisotropy));
+  const goalParts = createGoalParts(maxAnisotropy);
+  for (const side of [-1, 1]) {
+    const goal = createGoal(goalParts);
+    goal.position.x = side * PITCH.length / 2;
+    goal.rotation.y = side > 0 ? 0 : Math.PI;
+    pitch.add(goal);
+  }
+  return pitch;
+}
+async function loadGrass(maxAnisotropy) {
+  let grass;
+  try {
+    const [color, normal] = await Promise.all([
+      loadTexture(GRASS.colorUrl, GRASS.timeoutMs),
+      loadTexture(GRASS.normalUrl, GRASS.timeoutMs)
+    ]);
+    color.colorSpace = THREE5.SRGBColorSpace;
+    grass = { color, normal };
+  } catch (error) {
+    console.warn("芝テクスチャを読み込めないため手続き生成の芝を使います", error);
+    grass = createGrassTextures();
+  }
+  for (const texture of Object.values(grass)) {
+    texture.wrapS = THREE5.RepeatWrapping;
+    texture.wrapT = THREE5.RepeatWrapping;
+    texture.repeat.setScalar(GROUND_SIZE / GRASS.tileSize);
+    texture.anisotropy = maxAnisotropy;
+  }
+  return grass;
+}
+function createGround({ color, normal }) {
+  const material = new THREE5.MeshStandardMaterial({
+    map: color,
+    normalMap: normal,
+    normalScale: new THREE5.Vector2(0.7, 0.7),
+    roughness: 0.95
+  });
+  material.onBeforeCompile = (shader) => {
+    Object.assign(shader.uniforms, {
+      uGrassColor: { value: new THREE5.Color(GRASS.color) },
+      uHalfSize: { value: new THREE5.Vector2(PITCH.length / 2, PITCH.width / 2) },
+      uStripeWidth: { value: GRASS.stripeWidth }
+    });
+    shader.vertexShader = shader.vertexShader.replace("#include <common>", "#include <common>\nvarying vec2 vGround;").replace("#include <begin_vertex>", "#include <begin_vertex>\nvGround = (modelMatrix * vec4(position, 1.0)).xz;");
+    shader.fragmentShader = shader.fragmentShader.replace("#include <map_pars_fragment>", `#include <map_pars_fragment>
+${GRASS_FUNCTIONS}`).replace("#include <map_fragment>", "diffuseColor.rgb *= turfColor(vMapUv, vGround);");
+  };
+  const ground = new THREE5.Mesh(new THREE5.PlaneGeometry(GROUND_SIZE, GROUND_SIZE), material);
+  ground.rotation.x = -Math.PI / 2;
+  ground.receiveShadow = true;
+  return ground;
+}
+var GRASS_FUNCTIONS = (
+  /* glsl */
+  `
+  varying vec2 vGround;
+  uniform vec3 uGrassColor;
+  uniform vec2 uHalfSize;
+  uniform float uStripeWidth;
+
+  float hash21(vec2 p) {
+    p = fract(p * vec2(123.34, 456.21));
+    p += dot(p, p + 45.32);
+    return fract(p.x * p.y);
+  }
+  float valueNoise(vec2 p) {
+    vec2 i = floor(p);
+    vec2 f = fract(p);
+    f = f * f * (3.0 - 2.0 * f);
+    return mix(mix(hash21(i), hash21(i + vec2(1.0, 0.0)), f.x),
+               mix(hash21(i + vec2(0.0, 1.0)), hash21(i + vec2(1.0, 1.0)), f.x), f.y);
+  }
+
+  vec3 turfColor(vec2 uv, vec2 ground) {
+    // 角度と縮尺の違う2回目のサンプルを混ぜ、タイルの繰り返しを目立たなくする
+    vec3 near = texture2D(map, uv).rgb;
+    vec3 far = texture2D(map, mat2(0.8, -0.6, 0.6, 0.8) * uv * 0.31).rgb;
+    vec3 average = max(textureLod(map, vec2(0.5), 20.0).rgb, 0.01);
+    vec3 detail = mix(near, far, 0.35) / average;
+    detail = mix(vec3(dot(detail, vec3(0.3, 0.6, 0.1))), detail, 0.45);
+
+    float broad = valueNoise(ground * 0.07) * 0.6 + valueNoise(ground * 0.33 + 9.0) * 0.4;
+    vec3 color = uGrassColor * mix(0.8, 1.16, broad);
+
+    // 芝刈りの縞 (ピッチの中だけ)
+    vec2 outside = abs(ground) - uHalfSize;
+    float inside = 1.0 - smoothstep(1.5, 2.5, max(outside.x, outside.y));
+    float phase = ground.x / uStripeWidth;
+    float blur = max(fwidth(phase), 0.01);
+    float wave = abs(fract(phase * 0.5) - 0.5) * 2.0;
+    float stripe = smoothstep(0.5 - blur, 0.5 + blur, wave);
+    color *= mix(0.78, mix(0.88, 1.14, stripe), inside);
+
+    // ゴール前と中央の擦り切れ
+    vec2 goalMouth = (vec2(abs(ground.x), ground.y) - vec2(uHalfSize.x - 1.5, 0.0)) / vec2(4.0, 5.5);
+    float wear = exp(-dot(goalMouth, goalMouth)) + 0.35 * exp(-dot(ground, ground) / 14.0);
+    wear *= smoothstep(0.3, 0.75, valueNoise(ground * 1.7) * 0.6 + valueNoise(ground * 5.0) * 0.4);
+    color = mix(color, vec3(0.20, 0.145, 0.075), clamp(wear, 0.0, 1.0) * 0.6);
+
+    return color * detail;
+  }
+`
+);
+function createLines(maxAnisotropy) {
+  const { length, width, lineWidth, centreCircleRadius, thirteenMetreLine } = PITCH;
+  const halfLength = length / 2;
+  const halfWidth = width / 2;
+  const parts = [];
+  const strip = (x, z, sizeX, sizeZ) => {
+    parts.push(new THREE5.PlaneGeometry(sizeX, sizeZ).rotateX(-Math.PI / 2).translate(x, 0, z));
+  };
+  const alongX = (z, x1, x2) => strip((x1 + x2) / 2, z, Math.abs(x2 - x1) + lineWidth, lineWidth);
+  const alongZ = (x, z1, z2) => strip(x, (z1 + z2) / 2, lineWidth, Math.abs(z2 - z1) + lineWidth);
+  for (const side of [-1, 1]) {
+    alongX(side * halfWidth, -halfLength, halfLength);
+    alongZ(side * halfLength, -halfWidth, halfWidth);
+    alongZ(side * (halfLength - thirteenMetreLine), -halfWidth, halfWidth);
+    for (const box of [PITCH.smallRectangle, PITCH.largeRectangle]) {
+      const front = side * (halfLength - box.depth);
+      alongZ(front, -box.width / 2, box.width / 2);
+      alongX(-box.width / 2, front, side * halfLength);
+      alongX(box.width / 2, front, side * halfLength);
+    }
+  }
+  alongZ(0, -halfWidth, halfWidth);
+  parts.push(
+    new THREE5.RingGeometry(centreCircleRadius - lineWidth / 2, centreCircleRadius + lineWidth / 2, 128).rotateX(-Math.PI / 2)
+  );
+  const geometry = mergeGeometries(parts);
+  const { position, uv } = geometry.attributes;
+  for (let i = 0; i < position.count; i += 1) uv.setXY(i, position.getX(i) / 1.5, position.getZ(i) / 1.5);
+  const paint = createPaintTexture();
+  paint.anisotropy = maxAnisotropy;
+  const lines = new THREE5.Mesh(
+    geometry,
+    new THREE5.MeshStandardMaterial({
+      color: 16053226,
+      alphaMap: paint,
+      transparent: true,
+      roughness: 0.9,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+      polygonOffsetUnits: -2
+    })
+  );
+  lines.position.y = 0.01;
+  lines.receiveShadow = true;
+  return lines;
+}
+function createGoalParts(maxAnisotropy) {
+  const netTexture = createNetTexture();
+  netTexture.anisotropy = maxAnisotropy;
+  return {
+    metal: new THREE5.MeshStandardMaterial({ color: 16777215, metalness: 0.4, roughness: 0.3, envMapIntensity: 2.2 }),
+    net: new THREE5.MeshStandardMaterial({
+      map: netTexture,
+      transparent: true,
+      side: THREE5.DoubleSide,
+      depthWrite: false,
+      roughness: 0.9
+    })
+  };
+}
+function createGoal({ metal, net }) {
+  const { width, crossbarHeight, uprightHeight, postRadius, netDepthTop, netDepthBottom } = GOAL;
+  const half = width / 2;
+  const goal = new THREE5.Group();
+  const pole = (from, to, radius) => {
+    const start = new THREE5.Vector3(...from);
+    const direction = new THREE5.Vector3(...to).sub(start);
+    const mesh = new THREE5.Mesh(new THREE5.CylinderGeometry(radius, radius, direction.length(), 20), metal);
+    mesh.position.copy(start).addScaledVector(direction, 0.5);
+    mesh.quaternion.setFromUnitVectors(new THREE5.Vector3(0, 1, 0), direction.normalize());
+    mesh.castShadow = true;
+    mesh.receiveShadow = true;
+    goal.add(mesh);
+  };
+  pole([0, crossbarHeight, -half], [0, crossbarHeight, half], postRadius * 0.9);
+  for (const z of [-half, half]) {
+    pole([0, 0, z], [0, uprightHeight, z], postRadius);
+    pole([0, crossbarHeight, z], [netDepthTop, crossbarHeight, z], postRadius * 0.4);
+    pole([netDepthTop, crossbarHeight, z], [netDepthBottom, 0, z], postRadius * 0.4);
+  }
+  pole([netDepthTop, crossbarHeight, -half], [netDepthTop, crossbarHeight, half], postRadius * 0.4);
+  pole([netDepthBottom, 0.03, -half], [netDepthBottom, 0.03, half], postRadius * 0.4);
+  goal.add(new THREE5.Mesh(createNetGeometry(), net));
+  return goal;
+}
+function createNetGeometry() {
+  const { width, crossbarHeight: top, netDepthTop, netDepthBottom, netCellSize } = GOAL;
+  const half = width / 2;
+  const tile = netCellSize * NET_CELLS_PER_TILE;
+  const slope = Math.hypot(top, netDepthBottom - netDepthTop);
+  const quads = [
+    // 天井
+    [[0, top, -half, 0, 0], [0, top, half, width, 0], [netDepthTop, top, half, width, netDepthTop], [netDepthTop, top, -half, 0, netDepthTop]],
+    // 背面
+    [[netDepthTop, top, -half, 0, 0], [netDepthTop, top, half, width, 0], [netDepthBottom, 0, half, width, slope], [netDepthBottom, 0, -half, 0, slope]],
+    // 側面
+    ...[-half, half].map((z) => [[0, top, z, 0, top], [0, 0, z, 0, 0], [netDepthBottom, 0, z, netDepthBottom, 0], [netDepthTop, top, z, netDepthTop, top]])
+  ];
+  const positions = [];
+  const uvs = [];
+  for (const quad of quads) {
+    for (const corner of [0, 1, 2, 0, 2, 3]) {
+      const [x, y, z, u, v] = quad[corner];
+      positions.push(x, y, z);
+      uvs.push(u / tile, v / tile);
+    }
+  }
+  const geometry = new THREE5.BufferGeometry();
+  geometry.setAttribute("position", new THREE5.Float32BufferAttribute(positions, 3));
+  geometry.setAttribute("uv", new THREE5.Float32BufferAttribute(uvs, 2));
+  geometry.computeVertexNormals();
+  return geometry;
+}
+
+// src/scene/player.js
+import * as THREE7 from "three";
+import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
+import { clone as cloneSkinned } from "three/addons/utils/SkeletonUtils.js";
+
+// src/scene/humanoid.js
+import * as THREE6 from "three";
+var KICK_DURATION = 0.45;
+var SMOOTHING = 14;
+var Humanoid = class {
+  constructor(colors) {
+    this.root = new THREE6.Group();
+    this.phase = 0;
+    this.time = Math.random() * 10;
+    this.runBlend = 0;
+    this.kickTime = Infinity;
+    const fabric = (color) => new THREE6.MeshStandardMaterial({ color, roughness: 0.85 });
+    this.materials = {
+      jersey: fabric(colors.jersey),
+      trim: fabric(colors.trim),
+      shorts: fabric(colors.shorts),
+      skin: new THREE6.MeshStandardMaterial({ color: colors.skin, roughness: 0.6 }),
+      hair: fabric(colors.hair),
+      boots: new THREE6.MeshStandardMaterial({ color: 1381914, roughness: 0.4 })
+    };
+    this.#buildBody();
+    this.legs = [this.#buildLeg(-1), this.#buildLeg(1)];
+    this.arms = [this.#buildArm(-1), this.#buildArm(1)];
+  }
+  #add(parent, geometry, material, position, scale) {
+    const mesh = new THREE6.Mesh(geometry, this.materials[material]);
+    mesh.position.set(...position);
+    if (scale) mesh.scale.set(...scale);
+    mesh.castShadow = true;
+    mesh.receiveShadow = true;
+    parent.add(mesh);
+    return mesh;
+  }
+  #joint(parent, x, y, z) {
+    const joint = new THREE6.Group();
+    joint.position.set(x, y, z);
+    parent.add(joint);
+    return joint;
+  }
+  #buildBody() {
+    this.hips = this.#joint(this.root, 0, 0.94, 0);
+    this.#add(this.hips, new THREE6.CapsuleGeometry(0.145, 0.06, 8, 20), "shorts", [0, 0, 0], [1.15, 1, 0.85]);
+    this.torso = this.#joint(this.hips, 0, 0.06, 0);
+    this.#add(this.torso, new THREE6.CapsuleGeometry(0.155, 0.27, 10, 24), "jersey", [0, 0.24, 0], [1.15, 1, 0.74]);
+    const shoulders = this.#add(this.torso, new THREE6.CapsuleGeometry(0.075, 0.27, 8, 16), "jersey", [0, 0.45, 0]);
+    shoulders.rotation.z = Math.PI / 2;
+    const collar = this.#add(this.torso, new THREE6.TorusGeometry(0.066, 0.014, 8, 20), "trim", [0, 0.53, 4e-3]);
+    collar.rotation.x = Math.PI / 2;
+    this.#add(this.torso, new THREE6.CylinderGeometry(0.05, 0.058, 0.12, 14), "skin", [0, 0.56, 0]);
+    this.head = this.#joint(this.torso, 0, 0.62, 0.01);
+    this.#add(this.head, new THREE6.SphereGeometry(0.1, 24, 18), "skin", [0, 0.1, 0], [0.86, 1.18, 0.98]);
+    this.#add(this.head, new THREE6.SphereGeometry(0.104, 24, 14, 0, Math.PI * 2, 0, 1.45), "hair", [0, 0.112, -0.012], [0.9, 1.18, 1]);
+    this.#add(this.head, new THREE6.ConeGeometry(0.014, 0.036, 8), "skin", [0, 0.085, 0.1]);
+  }
+  #buildLeg(side) {
+    const hip = this.#joint(this.hips, side * 0.095, -0.02, 0);
+    this.#add(hip, new THREE6.CylinderGeometry(0.098, 0.108, 0.26, 16), "shorts", [0, -0.13, 0]);
+    this.#add(hip, new THREE6.CapsuleGeometry(0.066, 0.28, 6, 14), "skin", [0, -0.25, 0]);
+    const knee = this.#joint(hip, 0, -0.43, 0);
+    this.#add(knee, new THREE6.CapsuleGeometry(0.05, 0.28, 6, 14), "skin", [0, -0.17, 0]);
+    this.#add(knee, new THREE6.CapsuleGeometry(0.055, 0.2, 6, 14), "jersey", [0, -0.23, -4e-3]);
+    const cuff = this.#add(knee, new THREE6.TorusGeometry(0.053, 9e-3, 8, 18), "trim", [0, -0.1, -4e-3]);
+    cuff.rotation.x = Math.PI / 2;
+    const ankle = this.#joint(knee, 0, -0.42, 0);
+    const boot2 = this.#add(ankle, new THREE6.CapsuleGeometry(0.046, 0.15, 6, 12), "boots", [0, -0.022, 0.05], [1, 1, 0.95]);
+    boot2.rotation.x = Math.PI / 2;
+    return { hip, knee, ankle, side };
+  }
+  #buildArm(side) {
+    const shoulder = this.#joint(this.torso, side * 0.205, 0.45, 0);
+    this.#add(shoulder, new THREE6.CapsuleGeometry(0.06, 0.12, 6, 14), "jersey", [0, -0.07, 0]);
+    this.#add(shoulder, new THREE6.CapsuleGeometry(0.042, 0.2, 6, 12), "skin", [0, -0.16, 0]);
+    const elbow = this.#joint(shoulder, 0, -0.29, 0);
+    this.#add(elbow, new THREE6.CapsuleGeometry(0.036, 0.19, 6, 12), "skin", [0, -0.12, 0]);
+    this.#add(elbow, new THREE6.SphereGeometry(0.044, 12, 10), "skin", [0, -0.28, 0], [0.75, 1.2, 1]);
+    return { shoulder, elbow, side };
+  }
+  playKick() {
+    this.kickTime = 0;
+  }
+  // 回転 x は、手足では負が前・正が後ろ、胴体では正が前傾。
+  update(dt, speed) {
+    this.time += dt;
+    const run = Math.min(speed / PLAYER.maxSpeed, 1);
+    this.runBlend += (run - this.runBlend) * (1 - Math.exp(-SMOOTHING * dt));
+    this.phase += dt * speed * 1.75;
+    const blend = this.runBlend;
+    const breath = Math.sin(this.time * 1.8) * (1 - blend);
+    this.hips.position.y = 0.94 - 0.035 * blend + Math.abs(Math.cos(this.phase)) * 0.055 * blend;
+    this.hips.rotation.y = Math.sin(this.phase) * 0.12 * blend;
+    this.torso.rotation.set(0.05 + 0.2 * blend + breath * 0.012, -Math.sin(this.phase) * 0.24 * blend, 0);
+    this.head.rotation.x = -0.16 * blend;
+    for (const { hip, knee, ankle, side } of this.legs) {
+      const swing = Math.sin(this.phase) * side;
+      const recovery = Math.max(0, Math.cos(this.phase) * side);
+      hip.rotation.x = -(swing * 0.85 + 0.18) * blend - 0.03;
+      hip.rotation.z = side * 0.05 * (1 - blend);
+      knee.rotation.x = (0.25 + recovery * 1.45) * blend + 0.06;
+      ankle.rotation.x = -0.03 + Math.max(0, -swing) * 0.5 * blend;
+    }
+    for (const { shoulder, elbow, side } of this.arms) {
+      shoulder.rotation.x = Math.sin(this.phase) * side * 0.85 * blend + breath * 0.02;
+      shoulder.rotation.z = side * (0.13 + 0.06 * blend);
+      elbow.rotation.x = -0.2 - 1.35 * blend;
+    }
+    this.#applyKick(dt);
+  }
+  #applyKick(dt) {
+    if (this.kickTime >= KICK_DURATION) return;
+    this.kickTime += dt;
+    const t = Math.min(this.kickTime / KICK_DURATION, 1);
+    const weight = Math.sin(Math.PI * Math.min(t * 1.6 + 0.2, 1));
+    const [, { hip, knee, ankle }] = this.legs;
+    const swing = THREE6.MathUtils.lerp(0.5, -1.5, THREE6.MathUtils.smoothstep(t, 0, 0.45));
+    hip.rotation.x = THREE6.MathUtils.lerp(hip.rotation.x, swing, weight);
+    knee.rotation.x = THREE6.MathUtils.lerp(knee.rotation.x, t < 0.2 ? 0.9 : 0.1, weight);
+    ankle.rotation.x = THREE6.MathUtils.lerp(ankle.rotation.x, 0.5, weight);
+    this.torso.rotation.x = THREE6.MathUtils.lerp(this.torso.rotation.x, -0.12, weight);
+  }
+};
+
+// src/scene/player.js
+var loader = new GLTFLoader();
+var gltfCache = /* @__PURE__ */ new Map();
+function loadGltf(url) {
+  if (!gltfCache.has(url)) gltfCache.set(url, loader.loadAsync(url));
+  return gltfCache.get(url);
+}
+var GltfVisual = class {
+  constructor(gltf, { scale = 1, yawOffsetDeg = 0 }) {
+    const model = cloneSkinned(gltf.scene);
+    model.scale.setScalar(scale);
+    model.rotation.y = THREE7.MathUtils.degToRad(yawOffsetDeg);
+    model.traverse((node) => {
+      if (!node.isMesh) return;
+      node.castShadow = true;
+      node.receiveShadow = true;
+    });
+    this.root = new THREE7.Group();
+    this.root.add(model);
+    this.mixer = new THREE7.AnimationMixer(model);
+    this.idle = this.#startClip(gltf.animations, "idle");
+    this.run = this.#startClip(gltf.animations, "run");
+    this.update(0, 0);
+  }
+  #startClip(clips, name) {
+    const clip = clips.find((candidate) => candidate.name.toLowerCase() === name);
+    return clip ? this.mixer.clipAction(clip).play() : null;
+  }
+  update(dt, speed) {
+    const runWeight = Math.min(speed / (PLAYER.maxSpeed * 0.5), 1);
+    this.idle?.setEffectiveWeight(1 - runWeight);
+    this.run?.setEffectiveWeight(runWeight).setEffectiveTimeScale(Math.max(0.5, speed / PLAYER.maxSpeed));
+    this.mixer.update(dt);
+  }
+  playKick() {
+  }
+};
+var Player = class {
+  constructor({ id, team, x, z, headingDeg }) {
+    this.id = id;
+    this.team = team;
+    this.position = new THREE7.Vector3(x, 0, z);
+    this.velocity = new THREE7.Vector3();
+    this.heading = THREE7.MathUtils.degToRad(headingDeg);
+    this.moveIntent = new THREE7.Vector3();
+    this.previousPosition = this.position.clone();
+    this.previousHeading = this.heading;
+    this.root = new THREE7.Group();
+    this.visual = null;
+  }
+  async load() {
+    const { model, colors } = this.team;
+    if (model.url) {
+      try {
+        this.#setVisual(new GltfVisual(await loadGltf(model.url), model));
+        return;
+      } catch (error) {
+        console.warn(`選手モデルを読み込めないため代替の人型を使います: ${model.url}`, error);
+      }
+    }
+    this.#setVisual(new Humanoid(colors));
+  }
+  #setVisual(visual) {
+    this.visual = visual;
+    this.root.add(visual.root);
+    this.render(1, 0);
+  }
+  // ワールド座標での進みたい向き。長さ 0..1 が速さの割合。
+  setMoveIntent(x, z) {
+    this.moveIntent.set(x, 0, z).clampLength(0, 1);
+  }
+  getForward(target = new THREE7.Vector3()) {
+    return target.set(Math.sin(this.heading), 0, Math.cos(this.heading));
+  }
+  canKick(ball) {
+    const distance = Math.hypot(ball.position.x - this.position.x, ball.position.z - this.position.z);
+    return distance <= PLAYER.kickReach && ball.position.y <= PLAYER.kickMaxBallHeight;
+  }
+  playKick() {
+    this.visual?.playKick();
+  }
+  // bounds: { x, z } 原点からの移動可能範囲
+  update(dt, bounds) {
+    this.previousPosition.copy(this.position);
+    this.previousHeading = this.heading;
+    const change = this.moveIntent.clone().multiplyScalar(PLAYER.maxSpeed).sub(this.velocity);
+    this.velocity.add(change.clampLength(0, PLAYER.acceleration * dt));
+    this.position.addScaledVector(this.velocity, dt);
+    for (const key of ["x", "z"]) {
+      if (Math.abs(this.position[key]) <= bounds[key]) continue;
+      this.position[key] = Math.sign(this.position[key]) * bounds[key];
+      this.velocity[key] = 0;
+    }
+    if (this.moveIntent.lengthSq() > 0) {
+      const wanted = Math.atan2(this.moveIntent.x, this.moveIntent.z);
+      this.heading += shortestAngle(this.heading, wanted) * (1 - Math.exp(-PLAYER.turnRate * dt));
+    }
+  }
+  render(alpha, frameTime) {
+    this.root.position.lerpVectors(this.previousPosition, this.position, alpha);
+    this.root.rotation.y = THREE7.MathUtils.lerp(this.previousHeading, this.heading, alpha);
+    this.visual?.update(frameTime, this.velocity.length());
+  }
+};
+function shortestAngle(from, to) {
+  return Math.atan2(Math.sin(to - from), Math.cos(to - from));
+}
+
+// src/main.js
+var loading = {
+  element: document.getElementById("loading"),
+  title: document.getElementById("loading-title"),
+  detail: document.getElementById("loading-detail"),
+  start() {
+    this.element.classList.add("is-running");
+  },
+  show(message) {
+    this.detail.textContent = message;
+  },
+  finish() {
+    this.element.classList.add("is-done");
+  },
+  fail(error) {
+    this.title.textContent = "読み込みに失敗しました";
+    this.detail.textContent = error.message;
+  }
+};
+var MOVE_BOUNDS = {
+  x: PITCH.length / 2 + PITCH.runoff,
+  z: PITCH.width / 2 + PITCH.runoff
+};
+var Game = class {
+  constructor(canvas) {
+    this.renderer = createRenderer(canvas);
+    this.scene = new THREE8.Scene();
+    this.followCamera = new FollowCamera(window.innerWidth / window.innerHeight);
+    this.input = new Input();
+    this.score = new ScoreBoard(Object.keys(TEAMS));
+    this.ball = new Ball();
+    this.players = Object.keys(TEAMS).map((id) => new Player({ id, team: TEAMS[id], ...KICKOFF[id] }));
+    this.controlled = this.players.find((player) => player.id === "blue");
+    this.lastTime = null;
+    this.accumulator = 0;
+  }
+  async load() {
+    loading.show("ピッチと選手を準備しています");
+    createEnvironment(this.scene, this.renderer);
+    const [pitch] = await Promise.all([
+      createPitch({ maxAnisotropy: this.renderer.capabilities.getMaxAnisotropy() }),
+      ...this.players.map((player) => player.load())
+    ]);
+    this.scene.add(pitch, this.ball.mesh, ...this.players.map((player) => player.root));
+    this.ball.placeAt(KICKOFF.ball.x, KICKOFF.ball.z);
+    this.followCamera.snapTo(this.controlled.position);
+    window.addEventListener("resize", () => this.resize());
+    this.resize();
+    await this.renderer.compileAsync(this.scene, this.followCamera.camera);
+  }
+  start() {
+    this.renderer.setAnimationLoop((time) => this.frame(time / 1e3));
+  }
+  frame(time) {
+    const frameTime = Math.min(time - (this.lastTime ?? time), PHYSICS.maxFrameTime);
+    this.lastTime = time;
+    this.accumulator += frameTime;
+    while (this.accumulator >= PHYSICS.fixedStep) {
+      this.step(PHYSICS.fixedStep);
+      this.accumulator -= PHYSICS.fixedStep;
+    }
+    this.render(this.accumulator / PHYSICS.fixedStep, frameTime);
+  }
+  // ゲームロジック1ステップ。得点判定・4歩ルール・CPU AI・通信同期はここに足していく。
+  step(dt) {
+    this.applyInput();
+    for (const player of this.players) player.update(dt, MOVE_BOUNDS);
+    this.ball.update(dt);
+  }
+  applyInput() {
+    const { forward, right } = this.followCamera;
+    const move = this.input.getMove();
+    this.controlled.setMoveIntent(
+      forward.x * move.forward + right.x * move.right,
+      forward.z * move.forward + right.z * move.right
+    );
+    if (this.input.consumePress("kick")) this.kick(this.controlled);
+    if (this.input.consumePress("resetBall")) this.returnBallTo(this.controlled);
+  }
+  kick(player) {
+    if (!player.canKick(this.ball)) return;
+    player.playKick();
+    this.ball.kick(player.getForward(), player.velocity);
+  }
+  returnBallTo(player) {
+    const spot = player.position.clone().addScaledVector(player.getForward(), BALL.radius * 6);
+    this.ball.placeAt(spot.x, spot.z);
+  }
+  render(alpha, frameTime) {
+    for (const player of this.players) player.render(alpha, frameTime);
+    this.ball.render(alpha);
+    this.followCamera.update(this.controlled.root.position, frameTime);
+    this.renderer.render(this.scene, this.followCamera.camera);
+  }
+  resize() {
+    const { innerWidth, innerHeight } = window;
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    this.renderer.setSize(innerWidth, innerHeight, false);
+    this.followCamera.resize(innerWidth / innerHeight);
+  }
+};
+function createRenderer(canvas) {
+  const renderer = new THREE8.WebGLRenderer({ canvas, antialias: true, powerPreference: "high-performance" });
+  renderer.toneMapping = THREE8.ACESFilmicToneMapping;
+  renderer.toneMappingExposure = LIGHTING.exposure;
+  renderer.shadowMap.enabled = true;
+  renderer.shadowMap.type = THREE8.PCFSoftShadowMap;
+  return renderer;
+}
+async function boot() {
+  loading.start();
+  try {
+    const game = new Game(document.getElementById("game-canvas"));
+    await game.load();
+    game.start();
+    loading.finish();
+    if (new URLSearchParams(window.location.search).has("debug")) window.game = game;
+  } catch (error) {
+    console.error(error);
+    loading.fail(error);
+  }
+}
+boot();
+</script>
+</body>
+</html>
