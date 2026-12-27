@@ -1,0 +1,26 @@
+# 依存・ビルド生成物
+node_modules/
+dist/
+build/
+.cache/
+
+# ログ・一時ファイル
+*.log
+*.tmp
+*.swp
+
+# 環境変数・秘密情報
+.env
+.env.*
+
+# OS
+.DS_Store
+Thumbs.db
+Desktop.ini
+
+# エディタ
+.vscode/
+.idea/
+
+# Python (ローカルサーバー用)
+__pycache__/
